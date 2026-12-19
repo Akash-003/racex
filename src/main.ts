@@ -1,5 +1,6 @@
 import { Audio } from './audio';
 import { Input } from './input/input';
+import { loadAssets } from './render/assets';
 import { View } from './render/view';
 import { RaceSim, TOP_SPEED } from './sim/sim';
 import { coastalHighway } from './sim/track';
@@ -14,58 +15,77 @@ const mobile = input.isTouch || Math.min(screen.width, screen.height) < 600;
 const track = coastalHighway();
 let seed = 7;
 let sim = new RaceSim(track, seed);
-const view = new View(sim, $<HTMLCanvasElement>('game'), {
-  mobile,
-  bloom: !mobile,
-  shadows: !mobile,
-  maxPixelRatio: mobile ? 1.5 : 2,
-});
 const audio = new Audio();
 
-type Mode = 'menu' | 'racing' | 'paused' | 'finished';
-let mode: Mode = 'menu';
+type Mode = 'loading' | 'menu' | 'racing' | 'paused' | 'finishing' | 'finished';
+let mode: Mode = 'loading';
 const STEP = 1 / 60;
 let acc = 0;
 let last = performance.now();
-let clock = 0;
 let finishDelay = 0;
 let lastCount = 4;
+let view: View;
 
 // ---------- HUD ----------
 const hud = {
   pos: $('pos'),
   posOf: $('pos-of'),
   speed: $('speed'),
-  nitro: $('nitro'),
   stamina: $('stamina'),
   damage: $('damage'),
   weapon: $('weapon'),
-  rival: $('rival'),
-  rivalName: $('rival-name'),
-  rivalStamina: $('rival-stamina'),
   countdown: $('countdown'),
   toast: $('toast'),
+  toastText: $('toast').querySelector('span')!,
   track: $('progress-track'),
+  plates: $('plates'),
+  speedArc: $('speed-arc') as unknown as SVGPathElement,
+  nitroArc: $('nitro-arc') as unknown as SVGPathElement,
 };
+const speedLen = hud.speedArc.getTotalLength();
+const nitroLen = hud.nitroArc.getTotalLength();
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+
 let dots: HTMLElement[] = [];
-function buildDots() {
+let plates: { el: HTMLElement; bar: HTMLElement; tag: HTMLElement }[] = [];
+function buildHud() {
   hud.track.innerHTML = '';
   dots = sim.riders.map((r) => {
     const d = document.createElement('div');
     d.className = 'dot' + (r.isPlayer ? ' me' : '');
-    d.style.background = '#' + r.color.toString(16).padStart(6, '0');
+    d.style.background = hex(r.color);
     hud.track.appendChild(d);
     return d;
   });
+  hud.plates.innerHTML = '';
+  plates = sim.riders.map((r) => {
+    const el = document.createElement('div');
+    el.className = 'plate hidden';
+    const name = document.createElement('span');
+    name.textContent = r.name.toUpperCase();
+    name.style.color = hex(r.color);
+    const tag = document.createElement('em');
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('i');
+    bar.appendChild(fill);
+    el.append(name, tag, bar);
+    hud.plates.appendChild(el);
+    return { el, bar: fill, tag };
+  });
 }
-buildDots();
+buildHud();
 
 let toastTimer = 0;
-function toast(text: string, color = '#fff') {
-  hud.toast.textContent = text;
-  hud.toast.style.color = color;
+function toast(text: string, color = '#ff2d63') {
+  hud.toastText.textContent = text;
+  hud.toast.style.borderLeftColor = color;
   hud.toast.classList.add('show');
-  toastTimer = 1.4;
+  toastTimer = 1.5;
+}
+
+function ordinal(n: number) {
+  return n + (['TH', 'ST', 'ND', 'RD'][n % 10 > 3 || Math.floor(n / 10) === 1 ? 0 : n % 10] ?? 'TH');
 }
 
 function updateHud(dt: number) {
@@ -74,43 +94,58 @@ function updateHud(dt: number) {
   hud.pos.textContent = String(standings.indexOf(p) + 1);
   hud.posOf.textContent = String(standings.length);
   hud.speed.textContent = String(Math.round(p.speed * 3.6));
-  hud.nitro.style.width = `${p.nitro * 100}%`;
+  hud.speedArc.style.strokeDasharray = `${Math.min(1, p.speed / (TOP_SPEED + 14)) * speedLen} 1000`;
+  hud.nitroArc.style.strokeDasharray = `${p.nitro * nitroLen} 1000`;
   hud.stamina.style.width = `${Math.max(0, p.stamina)}%`;
   hud.damage.style.width = `${100 - p.damage}%`;
-  hud.weapon.textContent = p.weapon === 'none' ? '' : `Weapon: ${p.weapon}`;
+  hud.weapon.textContent = p.weapon === 'none' ? '' : `ARMED: ${p.weapon.toUpperCase()}`;
   sim.riders.forEach((r, i) => {
-    dots[i]!.style.left = `${4 + Math.min(1, r.s / track.length) * 86}%`;
+    dots[i]!.style.left = `${Math.min(1, r.s / track.finishLine) * 100}%`;
   });
 
-  // Rival alongside
-  let near = null;
-  for (const r of sim.riders) {
-    if (r.isPlayer || r.state !== 'riding') continue;
-    if (Math.abs(r.s - p.s) < 6 && Math.abs(r.x - p.x) < 4) near = r;
+  // Name plates: only the two nearest rivals, skip any that would overlap
+  const cand = sim.riders
+    .map((r, i) => ({ r, i, sp: !r.isPlayer && r.state === 'riding' && Math.abs(r.s - p.s) < 45 ? view.screenPos(i) : null }))
+    .filter((c) => c.sp && c.sp.dist <= 45)
+    .sort((a, b) => a.sp!.dist - b.sp!.dist);
+  const shown: { x: number; y: number }[] = [];
+  const visible = new Set<number>();
+  for (const c of cand) {
+    if (shown.length >= 2) break;
+    if (shown.some((q) => Math.abs(q.x - c.sp!.x) < 110 && Math.abs(q.y - c.sp!.y) < 40)) continue;
+    shown.push({ x: c.sp!.x, y: c.sp!.y });
+    visible.add(c.i);
+    const pl = plates[c.i]!;
+    pl.el.classList.remove('hidden');
+    pl.el.style.left = `${c.sp!.x}px`;
+    pl.el.style.top = `${c.sp!.y}px`;
+    pl.el.style.opacity = String(Math.min(1, (45 - c.sp!.dist) / 15));
+    pl.bar.style.width = `${Math.max(0, c.r.stamina)}%`;
+    pl.tag.textContent = c.r.weapon !== 'none' ? c.r.weapon.toUpperCase() : '';
   }
-  hud.rival.classList.toggle('hidden', !near);
-  if (near) {
-    hud.rivalName.textContent = near.name + (near.weapon !== 'none' ? ` · ${near.weapon}` : '');
-    hud.rivalStamina.style.width = `${Math.max(0, near.stamina)}%`;
-  }
+  plates.forEach((pl, i) => { if (!visible.has(i)) pl.el.classList.add('hidden'); });
 
   // Countdown
   const cd = sim.countdown;
   if (cd > 0) {
     const n = Math.ceil(cd);
-    hud.countdown.textContent = String(n);
-    hud.countdown.classList.remove('go');
     if (n !== lastCount) {
+      hud.countdown.textContent = String(n);
+      hud.countdown.classList.remove('go', 'pop');
+      void hud.countdown.offsetWidth;
+      hud.countdown.classList.add('pop');
       audio.beep(false);
       lastCount = n;
     }
-  } else if (sim.time < 0.8) {
+  } else if (sim.time < 0.9) {
     if (lastCount !== 0) {
       audio.beep(true);
       lastCount = 0;
+      hud.countdown.textContent = 'GO!';
+      hud.countdown.classList.remove('pop');
+      void hud.countdown.offsetWidth;
+      hud.countdown.classList.add('go', 'pop');
     }
-    hud.countdown.textContent = 'GO';
-    hud.countdown.classList.add('go');
   } else hud.countdown.textContent = '';
 
   if (toastTimer > 0) {
@@ -129,7 +164,7 @@ function handleEvent(e: SimEvent) {
       const involved = e.attacker === p.id || e.target === p.id;
       if (involved) {
         audio.hit(e.kind === 'kick' || e.weapon !== 'none');
-        view.addShake(e.target === p.id ? 0.5 : 0.2);
+        view.addShake(e.target === p.id ? 0.5 : 0.25);
         if (e.target === p.id) navigator.vibrate?.(30);
       }
       break;
@@ -139,32 +174,31 @@ function handleEvent(e: SimEvent) {
         audio.crash();
         view.addShake(1.2);
         navigator.vibrate?.([60, 40, 80]);
-        toast(e.cause === 'knockdown' ? 'Knocked off!' : 'Crashed!', '#ff3d6e');
-      } else if (e.cause === 'knockdown' && Math.abs(sim.riders[e.rider]!.s - p.s) < 10) {
+        toast(e.cause === 'knockdown' ? 'KNOCKED OFF!' : 'WIPEOUT!');
+      } else if (Math.abs(sim.riders[e.rider]!.s - p.s) < 30) {
         audio.crash();
-        toast(`${sim.riders[e.rider]!.name} is down!`, '#b6ff5c');
+        if (e.cause === 'knockdown') toast(`${sim.riders[e.rider]!.name.toUpperCase()} IS DOWN!`, '#b6ff5c');
       }
       break;
     case 'weapon':
-      if (e.rider === p.id) toast(`You took the ${e.weapon}!`, '#ffb03b');
+      if (e.rider === p.id) toast(`YOU TOOK THE ${e.weapon.toUpperCase()}!`, '#ffa52d');
       break;
     case 'finish':
       if (e.rider === p.id) {
-        toast(e.place <= 3 ? `Finished ${ordinal(e.place)}!` : `Finished ${ordinal(e.place)}`, e.place <= 3 ? '#b6ff5c' : '#fff');
-        finishDelay = 2.5;
+        toast(e.place <= 3 ? `${ordinal(e.place)} PLACE!` : `FINISHED ${ordinal(e.place)}`, e.place <= 3 ? '#b6ff5c' : '#36d6ff');
+        view.celebrate();
+        finishDelay = 4;
+        setMode('finishing');
       }
       break;
     case 'wrecked':
       if (e.rider === p.id) {
-        toast('Bike wrecked', '#ff3d6e');
-        finishDelay = 2;
+        toast('BIKE WRECKED');
+        finishDelay = 2.5;
+        setMode('finishing');
       }
       break;
   }
-}
-
-function ordinal(n: number) {
-  return n + (['th', 'st', 'nd', 'rd'][n % 10 > 3 || Math.floor(n / 10) === 1 ? 0 : n % 10] ?? 'th');
 }
 
 // ---------- Screens ----------
@@ -174,12 +208,14 @@ function show(id: string, on: boolean) {
 
 function setMode(m: Mode) {
   mode = m;
+  show('loading', m === 'loading');
   show('start', m === 'menu');
   show('pause', m === 'paused');
   show('finish', m === 'finished');
-  show('hud', m === 'racing' || m === 'paused');
+  show('hud', m === 'racing' || m === 'paused' || m === 'finishing');
   show('touch', input.isTouch && m === 'racing');
-  if (m !== 'racing') audio.engine(0, 0, false, false);
+  if (view) view.cameraMode = m === 'menu' ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
+  if (m !== 'racing' && m !== 'finishing') audio.engine(0, 0, false, false);
 }
 
 function showResults() {
@@ -187,24 +223,27 @@ function showResults() {
   const list = $('results');
   list.innerHTML = '';
   const wrecked = p.state === 'wrecked';
-  $('finish-title').textContent = wrecked ? 'Wrecked' : p.place <= 3 ? `${ordinal(p.place)} place` : `${ordinal(p.place)} place`;
+  $('finish-kicker').textContent = wrecked ? 'RACE OVER' : p.place <= 3 ? 'QUALIFIED' : 'RACE COMPLETE';
+  $('finish-title').textContent = wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
   $('finish-sub').textContent = wrecked
     ? 'Your bike is too damaged to go on.'
     : p.place <= 3
-      ? 'Qualified. Prize money and the bike shop arrive in step 3.'
+      ? 'Prize money and the bike shop arrive in the next update.'
       : 'Finish in the top 3 to qualify.';
   sim.standings().forEach((r, i) => {
     const li = document.createElement('li');
     if (r.isPlayer) li.className = 'me';
+    const pos = document.createElement('span');
+    pos.className = 'p';
+    pos.textContent = String(i + 1);
     const sw = document.createElement('span');
     sw.className = 'sw';
-    sw.style.background = '#' + r.color.toString(16).padStart(6, '0');
-    const pos = document.createElement('span');
-    pos.textContent = String(i + 1);
+    sw.style.background = hex(r.color);
     const name = document.createElement('span');
     name.textContent = r.name;
     const t = document.createElement('span');
-    t.textContent = r.place ? formatTime(r.finishTime) : r.state === 'wrecked' ? 'wrecked' : `${Math.round(track.length - r.s)} m to go`;
+    t.className = 't';
+    t.textContent = r.place ? formatTime(r.finishTime) : r.state === 'wrecked' ? 'wrecked' : `${Math.round(track.finishLine - r.s)} m to go`;
     li.append(pos, sw, name, t);
     list.appendChild(li);
   });
@@ -224,7 +263,7 @@ async function enterFullscreenLandscape() {
     const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
     await o.lock?.('landscape');
   } catch {
-    // iPhone Safari cannot lock orientation; the rotate screen covers it.
+    // iPhone Safari and embedded pages cannot lock orientation; the rotate screen covers it.
   }
 }
 
@@ -232,18 +271,20 @@ function newRace() {
   seed += 1;
   sim = new RaceSim(track, seed);
   view.reset(sim);
-  buildDots();
+  buildHud();
   finishDelay = 0;
   lastCount = 4;
   acc = 0;
   hud.toast.classList.remove('show');
+  hud.countdown.textContent = '';
   input.recalibrateTilt();
 }
 
 let started = false;
 async function startGame() {
+  if (mode !== 'menu') return;
   audio.start();
-  const pads = ($<HTMLInputElement>('opt-pads')).checked;
+  const pads = $<HTMLInputElement>('opt-pads').checked;
   if (input.isTouch) {
     if (!pads) await input.enableTilt();
     applySteerMode(pads || input.steerMode === 'pads');
@@ -257,7 +298,7 @@ async function startGame() {
     setTimeout(() => {
       if (!input.tiltAvailable) {
         applySteerMode(true);
-        toast('Tilt not available, using on-screen steering', '#36d6ff');
+        toast('TILT UNAVAILABLE · USING PADS', '#36d6ff');
       }
     }, 1500);
   }
@@ -267,20 +308,19 @@ async function startGame() {
 function applySteerMode(pads: boolean) {
   input.steerMode = pads ? 'pads' : 'tilt';
   show('steer-pads', pads);
-  ($<HTMLInputElement>('opt-pads')).checked = pads;
-  ($<HTMLInputElement>('opt-pads2')).checked = pads;
+  $<HTMLInputElement>('opt-pads').checked = pads;
+  $<HTMLInputElement>('opt-pads2').checked = pads;
+}
+
+function raceAgain() {
+  newRace();
+  setMode('racing');
 }
 
 $('start-btn').addEventListener('click', () => void startGame());
-$('again-btn').addEventListener('click', () => {
-  newRace();
-  setMode('racing');
-});
+$('again-btn').addEventListener('click', raceAgain);
 $('resume-btn').addEventListener('click', () => setMode('racing'));
-$('restart-btn').addEventListener('click', () => {
-  newRace();
-  setMode('racing');
-});
+$('restart-btn').addEventListener('click', raceAgain);
 $('pause-btn').addEventListener('click', () => setMode('paused'));
 $('opt-mute').addEventListener('change', (e) => audio.setMuted((e.target as HTMLInputElement).checked));
 $('opt-pads2').addEventListener('change', async (e) => {
@@ -300,10 +340,7 @@ addEventListener('keydown', (e) => {
     else if (mode === 'paused') setMode('racing');
   }
   if ((e.code === 'Enter' || e.code === 'Space') && mode === 'menu') void startGame();
-  if (e.code === 'Enter' && mode === 'finished') {
-    newRace();
-    setMode('racing');
-  }
+  if (e.code === 'Enter' && mode === 'finished') raceAgain();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && mode === 'racing') setMode('paused');
@@ -313,31 +350,64 @@ matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
 });
 
 // ---------- Loop ----------
+const IDLE = { steer: 0, throttle: 0, brake: 0, nitro: false, punch: false, kick: false };
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  clock += dt;
 
-  if (mode === 'racing') {
+  if (mode === 'racing' || mode === 'finishing') {
     acc += dt;
+    const controls = mode === 'racing' ? input.read() : { ...IDLE };
+    view.playerSteer = controls.steer;
     while (acc >= STEP) {
-      sim.step(STEP, input.read());
+      sim.step(STEP, controls);
+      controls.punch = controls.kick = false;
       acc -= STEP;
     }
     for (const e of sim.events.splice(0)) handleEvent(e);
     const p = sim.player;
-    audio.engine(p.speed / TOP_SPEED, sim.time > 0 ? 1 : 0.3, p.nitroOn, p.state !== 'wrecked');
+    audio.engine(p.speed / TOP_SPEED, sim.time > 0 && mode === 'racing' ? controls.throttle : 0.2, p.nitroOn, p.state !== 'wrecked');
     updateHud(dt);
-    if (finishDelay > 0) {
+    if (mode === 'finishing') {
       finishDelay -= dt;
       if (finishDelay <= 0) showResults();
     }
+  } else if (mode === 'finished') {
+    // Riders keep rolling to a stop behind the results.
+    acc += dt;
+    while (acc >= STEP) {
+      sim.step(STEP, { ...IDLE, brake: 0.5 });
+      acc -= STEP;
+    }
+    sim.events.length = 0;
   }
-  view.render(dt, clock);
+  view.render(dt);
   requestAnimationFrame(frame);
 }
-setMode('menu');
-requestAnimationFrame(frame);
+
+async function boot() {
+  setMode('loading');
+  const bar = $('loadbar');
+  try {
+    const assets = await loadAssets((share) => (bar.style.width = `${Math.round(share * 90)}%`));
+    view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
+    bar.style.width = '100%';
+    setMode('menu');
+    last = performance.now();
+    requestAnimationFrame(frame);
+  } catch (err) {
+    $('loadtext').textContent = 'Could not load the game. Check your connection and reload.';
+    console.error(err);
+  }
+}
+void boot();
 
 // Test hook: lets automated checks read the race state.
-(window as unknown as { __racex: unknown }).__racex = { get sim() { return sim; }, get mode() { return mode; } };
+(window as unknown as { __racex: unknown }).__racex = {
+  get sim() {
+    return sim;
+  },
+  get mode() {
+    return mode;
+  },
+};

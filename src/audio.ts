@@ -9,7 +9,50 @@ export class Audio {
   private filter: BiquadFilterNode | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
+  private samples: Record<string, AudioBuffer> = {};
+  private engineSrc: AudioBufferSourceNode | null = null;
+  private sampleGain: GainNode | null = null;
   muted = false;
+
+  /** Load the recorded engine and impact sounds; the synth stays as a fallback. */
+  private async loadSamples(ctx: AudioContext) {
+    const names = ['engine-motorcycle', 'impact', 'skid'];
+    await Promise.all(
+      names.map(async (n) => {
+        try {
+          const res = await fetch(`./assets/audio/${n}.mp3`);
+          this.samples[n] = await ctx.decodeAudioData(await res.arrayBuffer());
+        } catch {
+          // keep the synth
+        }
+      }),
+    );
+    const eng = this.samples['engine-motorcycle'];
+    if (eng && this.master) {
+      this.engineSrc = ctx.createBufferSource();
+      this.engineSrc.buffer = eng;
+      this.engineSrc.loop = true;
+      this.sampleGain = ctx.createGain();
+      this.sampleGain.gain.value = 0;
+      this.engineSrc.connect(this.sampleGain).connect(this.master);
+      this.engineSrc.start();
+      // The recorded engine replaces the synth one.
+      this.engineGain?.disconnect();
+    }
+  }
+
+  private play(name: string, gain: number, rate = 1) {
+    const buf = this.samples[name];
+    if (!buf || !this.ctx || !this.master) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this.master);
+    src.start();
+    return true;
+  }
 
   /** Browsers only allow audio after a tap or key press. */
   start() {
@@ -45,6 +88,7 @@ export class Audio {
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    void this.loadSamples(ctx);
   }
 
   setMuted(m: boolean) {
@@ -69,6 +113,10 @@ export class Audio {
     this.engineOsc2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
     this.filter.frequency.setTargetAtTime(500 + throttle * 900 + speedK * 800, t, 0.08);
     this.engineGain.gain.setTargetAtTime(running ? 0.12 + throttle * 0.08 : 0.0, t, 0.1);
+    if (this.engineSrc && this.sampleGain) {
+      this.engineSrc.playbackRate.setTargetAtTime(0.6 + g * 0.12 + within * 0.55 + (nitro ? 0.15 : 0), t, 0.06);
+      this.sampleGain.gain.setTargetAtTime(running ? 0.35 + throttle * 0.25 : 0, t, 0.1);
+    }
   }
 
   private burst(duration: number, freq: number, gain: number, q = 1) {
@@ -88,6 +136,7 @@ export class Audio {
   }
 
   hit(heavy: boolean) {
+    if (this.play('impact', heavy ? 0.9 : 0.6, heavy ? 0.8 : 1.15)) return;
     this.burst(heavy ? 0.22 : 0.12, heavy ? 300 : 700, heavy ? 1.2 : 0.8, 1.5);
   }
 
@@ -96,6 +145,10 @@ export class Audio {
   }
 
   crash() {
+    if (this.play('impact', 1, 0.6)) {
+      this.play('skid', 0.6, 1);
+      return;
+    }
     this.burst(0.6, 180, 1.4, 0.6);
     this.burst(0.4, 1400, 0.5, 0.7);
   }

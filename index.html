@@ -3,96 +3,115 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#0d0f14" />
+    <meta name="theme-color" content="#0b0c10" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>RaceX</title>
-    <meta name="claude:search" content="RaceX is a browser motorcycle combat racing game in stylised low-poly 3D. You ride a superbike down a sunset coastal highway against five rivals, dodging two-way traffic while punching and kicking riders alongside you. Plays with keyboard, gamepad or touch on phones in landscape. An arcade bike racer and brawler." />
+    <meta name="claude:search" content="RaceX is a browser motorcycle combat racing game in stylised 3D. You ride a sport bike down a sunset coastal highway against five rivals, dodging two-way traffic while punching and kicking riders alongside you. Plays with keyboard, gamepad or touch on phones in landscape. An arcade bike racer and brawler." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,700;1,700&family=Russo+One&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
     <canvas id="game"></canvas>
 
+    <div id="loading" class="screen loading">
+      <div class="logo">RACE<span>X</span></div>
+      <div class="loadbar"><i id="loadbar"></i></div>
+      <p id="loadtext">Loading the coast road…</p>
+    </div>
+
     <div id="hud" class="hidden">
-      <div class="hud-top">
-        <div class="panel pos"><span id="pos">4</span><small>/<span id="pos-of">6</span></small></div>
-        <div class="progress"><div id="progress-track"></div><div class="flag">FINISH</div></div>
-        <div class="panel speed"><span id="speed">0</span><small>km/h</small>
-          <div class="bar nitro"><i id="nitro"></i></div>
-        </div>
+      <div class="pos-block">
+        <small>POS</small>
+        <div><b id="pos">4</b><span>/<span id="pos-of">6</span></span></div>
       </div>
-      <div class="hud-bottom">
-        <div class="panel status">
-          <div class="row"><label>Stamina</label><div class="bar stamina"><i id="stamina"></i></div></div>
-          <div class="row"><label>Bike</label><div class="bar damage"><i id="damage"></i></div></div>
-          <div class="weapon" id="weapon"></div>
-        </div>
+      <div class="progress"><div id="progress-track"></div><div class="flag"></div></div>
+      <div id="plates"></div>
+      <div class="status">
+        <div class="meter"><label>STAMINA</label><div class="seg stamina"><i id="stamina"></i></div></div>
+        <div class="meter"><label>BIKE</label><div class="seg damage"><i id="damage"></i></div></div>
+        <div class="weapon" id="weapon"></div>
       </div>
-      <div id="rival" class="panel rival hidden"><label id="rival-name">Vex</label><div class="bar stamina"><i id="rival-stamina"></i></div></div>
+      <div class="gauge">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <path class="track" d="M 37 163 A 90 90 0 1 1 163 163" />
+          <path id="speed-arc" class="arc" d="M 37 163 A 90 90 0 1 1 163 163" />
+          <path class="ntrack" d="M 55 145 A 64 64 0 1 1 145 145" />
+          <path id="nitro-arc" class="narc" d="M 55 145 A 64 64 0 1 1 145 145" />
+        </svg>
+        <div class="readout"><b id="speed">0</b><small>KM/H</small><em>NITRO</em></div>
+      </div>
       <div id="countdown" class="countdown"></div>
-      <div id="toast" class="toast"></div>
-      <button id="pause-btn" class="icon-btn" aria-label="Pause">II</button>
+      <div id="toast" class="toast"><span></span></div>
+      <button id="pause-btn" class="icon-btn" aria-label="Pause"><i></i><i></i></button>
     </div>
 
     <div id="touch" class="hidden">
       <div class="touch-left">
         <div class="steer-pads hidden" id="steer-pads">
-          <button class="tbtn" data-action="left" aria-label="Steer left">◀</button>
-          <button class="tbtn" data-action="right" aria-label="Steer right">▶</button>
+          <button class="tbtn" data-action="left" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" /></svg></button>
+          <button class="tbtn" data-action="right" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
         </div>
         <button class="tbtn brake" data-action="brake">BRAKE</button>
       </div>
       <div class="touch-right">
-        <button class="tbtn nitro" data-action="nitro">NITRO</button>
+        <button class="tbtn nitro" data-action="nitro">NOS</button>
         <button class="tbtn kick" data-action="kick">KICK</button>
         <button class="tbtn punch" data-action="punch">PUNCH</button>
       </div>
     </div>
 
-    <div id="start" class="screen">
-      <div class="card">
-        <h1>Race<span>X</span></h1>
-        <p class="tag">Coastal Highway · prototype</p>
-        <button id="start-btn" class="cta">Ride</button>
-        <div class="help desktop-only">
-          <div><kbd>↑</kbd><kbd>↓</kbd> throttle / brake</div>
-          <div><kbd>←</kbd><kbd>→</kbd> steer</div>
-          <div><kbd>J</kbd><kbd>L</kbd> punch · <kbd>K</kbd> kick</div>
-          <div><kbd>Space</kbd> nitro · <kbd>Esc</kbd> pause</div>
-          <div class="muted">Gamepads work too.</div>
+    <div id="start" class="screen title hidden">
+      <div class="title-top">
+        <div class="logo big">RACE<span>X</span></div>
+        <p class="tag">COASTAL HIGHWAY · 7 KM · 6 RIDERS</p>
+      </div>
+      <button id="start-btn" class="press">
+        <span class="desktop-only">PRESS ENTER TO RIDE</span><span class="touch-only">TAP TO RIDE</span>
+      </button>
+      <div class="title-bottom">
+        <div class="keys desktop-only">
+          <span><kbd>↑</kbd><kbd>↓</kbd> throttle / brake</span>
+          <span><kbd>←</kbd><kbd>→</kbd> steer</span>
+          <span><kbd>J</kbd><kbd>L</kbd> punch</span>
+          <span><kbd>K</kbd> kick</span>
+          <span><kbd>Space</kbd> nitro</span>
+          <span><kbd>Esc</kbd> pause</span>
         </div>
-        <div class="help touch-only">
-          <div>Tilt your phone to steer. Throttle is automatic.</div>
-          <div class="muted">Hold it the way you want to ride, then tap Ride.</div>
-          <label class="toggle"><input type="checkbox" id="opt-pads" /> Use on-screen steering instead of tilt</label>
+        <div class="keys touch-only">
+          <span>Tilt to steer · throttle is automatic</span>
+          <label class="toggle"><input type="checkbox" id="opt-pads" /> On-screen steering instead</label>
         </div>
       </div>
     </div>
 
-    <div id="pause" class="screen hidden">
-      <div class="card">
-        <h2>Paused</h2>
-        <button id="resume-btn" class="cta">Resume</button>
-        <button id="restart-btn" class="ghost">Restart race</button>
+    <div id="pause" class="screen side hidden">
+      <div class="panel">
+        <h2>PAUSED</h2>
+        <button id="resume-btn" class="btn primary">RESUME</button>
+        <button id="restart-btn" class="btn">RESTART RACE</button>
         <label class="toggle"><input type="checkbox" id="opt-mute" /> Mute sound</label>
         <label class="toggle touch-only"><input type="checkbox" id="opt-pads2" /> On-screen steering instead of tilt</label>
         <label class="toggle touch-only"><input type="checkbox" id="opt-invert" /> Invert tilt</label>
-        <button id="recal-btn" class="ghost touch-only">Recalibrate tilt</button>
+        <button id="recal-btn" class="btn touch-only">RECALIBRATE TILT</button>
       </div>
     </div>
 
-    <div id="finish" class="screen hidden">
-      <div class="card">
-        <h2 id="finish-title">Finished</h2>
-        <p id="finish-sub" class="tag"></p>
+    <div id="finish" class="screen side hidden">
+      <div class="panel results">
+        <p class="kicker" id="finish-kicker">RACE COMPLETE</p>
+        <h2 id="finish-title">1ST</h2>
+        <p id="finish-sub" class="sub"></p>
         <ol id="results"></ol>
-        <button id="again-btn" class="cta">Race again</button>
+        <button id="again-btn" class="btn primary">RACE AGAIN</button>
       </div>
     </div>
 
     <div id="rotate" class="screen rotate">
       <div class="phone"></div>
-      <p>Turn your phone sideways to ride</p>
+      <p>TURN YOUR PHONE SIDEWAYS TO RIDE</p>
     </div>
 
     <script type="module" src="./src/main.ts"></script>

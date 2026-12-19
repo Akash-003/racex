@@ -1,0 +1,6 @@
+RaceX asset credits
+
+Rider model: "Soldier" (rigged with Adobe Mixamo), from the three.js examples (MIT licence), recoloured per rider.
+Grass texture and water normal map: three.js examples (MIT licence), resized.
+Engine, impact and skid sounds: Kenney "Starter Kit Racing" (CC0).
+Everything else (bikes, cars, scenery, textures, UI) is generated in code for RaceX.

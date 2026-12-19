@@ -1,0 +1,17 @@
+<!doctype html><html><body style="margin:0"><canvas id="c" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+const r = new THREE.WebGLRenderer({ canvas: c, antialias: true }); r.setSize(innerWidth, innerHeight); r.toneMapping = THREE.ACESFilmicToneMapping;
+const s = new THREE.Scene(); const cam = new THREE.PerspectiveCamera(40, innerWidth/innerHeight, 0.1, 100);
+const pm = new THREE.PMREMGenerator(r);
+const hdr = await new RGBELoader().loadAsync('/assets/textures/venice_sunset_1k.hdr'); hdr.mapping = THREE.EquirectangularReflectionMapping;
+s.environment = pm.fromEquirectangular(hdr).texture; s.background = hdr;
+s.add(new THREE.DirectionalLight(0xffffff, 2));
+const L = new GLTFLoader();
+const place = async (f, x, sc=1) => { const g = await L.loadAsync('/assets/models/'+f); g.scene.position.x = x; g.scene.scale.setScalar(sc); s.add(g.scene); const b = new THREE.Box3().setFromObject(g.scene); console.log(f, JSON.stringify(b.getSize(new THREE.Vector3()))); return g; };
+await place('vehicle-motorcycle.glb', -1.5); await place('Soldier.glb', 0); await place('vehicle-truck-red.glb', 2.5); await place('Xbot.glb', 5);
+cam.position.set(1.5, 2, 7); cam.lookAt(1.5, 0.8, 0);
+r.render(s, cam); window.done = true;
+</script></body></html>

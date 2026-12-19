@@ -21,9 +21,14 @@ export interface TrackSample {
   curve: number;
 }
 
+/** Metres of road after the finish line. */
+export const FINISH_RUNOFF = 400;
+
 export class Track {
   readonly samples: TrackSample[] = [];
   readonly length: number;
+  /** Where the race ends; the road keeps going past it so riders can slow down. */
+  readonly finishLine: number;
 
   constructor(sections: TrackSection[]) {
     let px = 0;
@@ -46,6 +51,7 @@ export class Track {
       }
     }
     this.length = this.samples.length - 1;
+    this.finishLine = this.length - FINISH_RUNOFF;
   }
 
   sample(s: number): TrackSample {
@@ -100,5 +106,5 @@ export function coastalHighway(): Track {
   ];
   // The second half mirrors the first half's bends with gentler hills.
   const second = first.slice(1, 13).map((sec) => ({ length: sec.length, curve: -sec.curve * 0.9, hill: -sec.hill * 0.6 }));
-  return new Track([...first, ...second, { length: 300, curve: 0, hill: 0 }]);
+  return new Track([...first, ...second, { length: 700, curve: 0, hill: 0 }]);
 }

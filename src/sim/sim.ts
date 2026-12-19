@@ -125,7 +125,7 @@ export class RaceSim {
       x: lane,
       speed: (oncoming ? -1 : 1) * this.rng.range(base, base + 8),
       kind,
-      color: this.rng.pick([0xe8e4da, 0x2b2f3a, 0xc23b3b, 0x3b6ec2, 0xe0b84a, 0x4aa07a, 0x8a8f99]),
+      color: this.rng.pick([0xc9c6be, 0x2b2f3a, 0xc23b3b, 0x3b6ec2, 0xe0b84a, 0x4aa07a, 0x8a8f99]),
       length: dims[0]!,
       width: dims[1]!,
     };
@@ -140,11 +140,13 @@ export class RaceSim {
       car.s += car.speed * dt;
       const rel = car.s - player.s;
       // Recycle cars that fall well behind or drift too far ahead of the player.
-      if (rel < -120 || rel > 1600) {
-        const fresh = this.spawnCar(player.s + this.rng.range(500, 1500));
-        Object.assign(car, fresh);
+      if (car.s < -5000) continue; // parked off the track
+      if (rel < -120 || rel > 1600 || car.s > this.track.finishLine + 200) {
+        const at = player.s + this.rng.range(500, 1500);
+        // No fresh traffic in the finish straight: park the car out of play instead.
+        if (at > this.track.finishLine - 150) { car.s = -10000; car.speed = 0; continue; }
+        Object.assign(car, this.spawnCar(at));
       }
-      if (car.s > this.track.length - 40 || car.s < 150) car.s = player.s + this.rng.range(700, 1500);
     }
 
     for (const r of this.riders) {
@@ -159,8 +161,8 @@ export class RaceSim {
 
   private stepRider(r: Rider, c: Controls, dt: number) {
     if (r.state === 'finished') {
-      r.speed = Math.max(0, r.speed - 12 * dt);
-      r.s += r.speed * dt;
+      r.speed = Math.max(0, r.speed - 18 * dt);
+      r.s = Math.min(this.track.length - 20, r.s + r.speed * dt);
       r.lean *= 0.9;
       return;
     }
@@ -222,7 +224,7 @@ export class RaceSim {
     if ((c.punch || c.kick) && r.attackCooldown <= 0 && r.state === 'riding') this.attack(r, c.kick ? 'kick' : 'punch', c.steer);
 
     // Finish
-    if (r.state === 'riding' && r.s >= this.track.length - 30) {
+    if (r.state === 'riding' && r.s >= this.track.finishLine) {
       r.state = 'finished';
       r.finishTime = this.time;
       r.place = ++this.finishedCount;

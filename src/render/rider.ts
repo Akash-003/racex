@@ -1,0 +1,277 @@
+import * as THREE from 'three';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { SportBike } from './bike';
+
+// A skinned rider posed procedurally: two-bone IK puts hands on the grips and
+// feet on the pegs, then punches, kicks, crashes and celebrations move those
+// targets. The run back to the bike uses the model's own run animation.
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
+
+function rotateWorld(bone: THREE.Object3D, q: THREE.Quaternion) {
+  bone.getWorldQuaternion(_q1);
+  _q1.premultiply(q);
+  bone.parent!.getWorldQuaternion(_q2).invert();
+  bone.quaternion.copy(_q2.multiply(_q1));
+  bone.updateMatrixWorld(true);
+}
+
+function rotateAxisWorld(bone: THREE.Object3D, axis: THREE.Vector3, angle: number) {
+  _q3.setFromAxisAngle(axis, angle);
+  rotateWorld(bone, _q3);
+}
+
+/** Turn `bone` so the direction to `child` points at `target` (all world space). */
+function aim(bone: THREE.Object3D, child: THREE.Object3D, target: THREE.Vector3) {
+  bone.getWorldPosition(_v1);
+  child.getWorldPosition(_v2);
+  const cur = _v2.sub(_v1).normalize();
+  const want = _v3.copy(target).sub(_v1).normalize();
+  _q3.setFromUnitVectors(cur, want);
+  rotateWorld(bone, _q3);
+}
+
+const _a = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _e = new THREE.Vector3();
+/** Two-bone IK: bend upper → lower → end towards target, with the joint pushed towards `pole`. */
+function ik(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D, target: THREE.Vector3, pole: THREE.Vector3, l1: number, l2: number) {
+  upper.getWorldPosition(_a);
+  _d.copy(target).sub(_a);
+  let dist = _d.length();
+  dist = Math.min(dist, (l1 + l2) * 0.999);
+  dist = Math.max(dist, Math.abs(l1 - l2) + 0.01);
+  _d.normalize();
+  const along = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  _p.copy(pole).sub(_d.clone().multiplyScalar(pole.dot(_d))).normalize();
+  _e.copy(_a).addScaledVector(_d, along).addScaledVector(_p, h);
+  aim(upper, lower, _e);
+  aim(lower, end, target);
+}
+
+interface Bones {
+  hips: THREE.Bone;
+  spine: THREE.Bone;
+  spine1: THREE.Bone;
+  spine2: THREE.Bone;
+  neck: THREE.Bone;
+  head: THREE.Bone;
+  armL: THREE.Bone;
+  foreL: THREE.Bone;
+  handL: THREE.Bone;
+  armR: THREE.Bone;
+  foreR: THREE.Bone;
+  handR: THREE.Bone;
+  thighL: THREE.Bone;
+  shinL: THREE.Bone;
+  footL: THREE.Bone;
+  thighR: THREE.Bone;
+  shinR: THREE.Bone;
+  footR: THREE.Bone;
+}
+
+export type RiderAction =
+  | { kind: 'ride' }
+  | { kind: 'punch' | 'kick'; side: -1 | 1; t: number }
+  | { kind: 'crash'; t: number; spin: number }
+  | { kind: 'run' }
+  | { kind: 'celebrate'; t: number };
+
+export class RiderRig {
+  readonly root: THREE.Group;
+  private bones: Bones;
+  private rest = new Map<THREE.Bone, THREE.Quaternion>();
+  private len: { arm: number; fore: number; thigh: number; shin: number };
+  private mixer: THREE.AnimationMixer;
+  private runAction: THREE.AnimationAction;
+  private running = false;
+  private hipsRest = new THREE.Vector3();
+
+  constructor(gltf: GLTF, color: number) {
+    const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
+    this.root = new THREE.Group();
+    this.root.add(model);
+    const tint = new THREE.Color(color).lerp(new THREE.Color(0x30343c), 0.35).multiplyScalar(0.7);
+    model.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (m.isSkinnedMesh) {
+        m.castShadow = true;
+        m.frustumCulled = false;
+        const mat = (m.material as THREE.MeshStandardMaterial).clone();
+        if (!/visor/i.test(m.name)) mat.color.copy(tint);
+        mat.envMapIntensity = 0.45;
+        mat.roughness = Math.max(mat.roughness ?? 0.6, 0.65);
+        m.material = mat;
+      }
+    });
+    const find = (n: string) => {
+      let found: THREE.Bone | null = null;
+      model.traverse((o) => {
+        if (!found && (o as THREE.Bone).isBone && o.name.replace(/mixamorig:?/, '') === n) found = o as THREE.Bone;
+      });
+      if (!found) throw new Error(`bone ${n} missing`);
+      return found as THREE.Bone;
+    };
+    this.bones = {
+      hips: find('Hips'),
+      spine: find('Spine'),
+      spine1: find('Spine1'),
+      spine2: find('Spine2'),
+      neck: find('Neck'),
+      head: find('Head'),
+      armL: find('LeftArm'),
+      foreL: find('LeftForeArm'),
+      handL: find('LeftHand'),
+      armR: find('RightArm'),
+      foreR: find('RightForeArm'),
+      handR: find('RightHand'),
+      thighL: find('LeftUpLeg'),
+      shinL: find('LeftLeg'),
+      footL: find('LeftFoot'),
+      thighR: find('RightUpLeg'),
+      shinR: find('RightLeg'),
+      footR: find('RightFoot'),
+    };
+    model.traverse((o) => {
+      if ((o as THREE.Bone).isBone) this.rest.set(o as THREE.Bone, o.quaternion.clone());
+    });
+    this.root.updateMatrixWorld(true);
+    const dist = (a: THREE.Object3D, b: THREE.Object3D) => a.getWorldPosition(new THREE.Vector3()).distanceTo(b.getWorldPosition(new THREE.Vector3()));
+    const b = this.bones;
+    this.len = { arm: dist(b.armL, b.foreL), fore: dist(b.foreL, b.handL), thigh: dist(b.thighL, b.shinL), shin: dist(b.shinL, b.footL) };
+    b.hips.getWorldPosition(this.hipsRest);
+
+    this.mixer = new THREE.AnimationMixer(model);
+    const run = gltf.animations.find((a) => /run/i.test(a.name))!;
+    this.runAction = this.mixer.clipAction(run);
+  }
+
+  private resetPose() {
+    for (const [bone, q] of this.rest) bone.quaternion.copy(q);
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** Seat the rider on `bike` (the rig is parented to the bike's lean group). */
+  mount(bike: SportBike) {
+    if (this.root.parent !== bike.lean) bike.lean.add(this.root);
+    this.root.position.set(0, bike.mounts.seat.y - this.hipsRest.y + 0.06, bike.mounts.seat.z);
+    this.root.rotation.set(0, 0, 0);
+    this.setRunning(false);
+  }
+
+  /** Free the rider from the bike, keeping its world transform. */
+  detach(scene: THREE.Object3D) {
+    if (this.root.parent !== scene) scene.attach(this.root);
+  }
+
+  private setRunning(on: boolean) {
+    if (on === this.running) return;
+    this.running = on;
+    if (on) this.runAction.reset().play();
+    else this.runAction.stop();
+  }
+
+  /** Pose on the bike. `tuck` 0..1 is how far forward the rider lies at speed. */
+  poseOnBike(bike: SportBike, action: RiderAction, tuck: number, steer: number, dt: number) {
+    this.setRunning(false);
+    this.mixer.update(dt);
+    this.resetPose();
+    const b = this.bones;
+    const lean = bike.lean;
+    lean.updateMatrixWorld(true);
+    const right = _v1.set(1, 0, 0).transformDirection(lean.matrixWorld).clone(); // bike's +x (rider's left)
+    const up = new THREE.Vector3(0, 1, 0).transformDirection(lean.matrixWorld);
+    const fwd = new THREE.Vector3(0, 0, 1).transformDirection(lean.matrixWorld);
+
+    let bend = 0.95 + tuck * 0.35;
+    let twist = 0;
+    if (action.kind === 'celebrate') bend = 0.15;
+    if (action.kind === 'punch' || action.kind === 'kick') {
+      const p = Math.sin(Math.min(1, action.t / 0.32) * Math.PI);
+      twist = -action.side * p * (action.kind === 'punch' ? 0.55 : 0.2);
+      bend -= p * 0.25;
+    }
+    // Torso: fold forward from the waist, twist into punches.
+    rotateAxisWorld(b.spine, right, bend * 0.45);
+    rotateAxisWorld(b.spine1, right, bend * 0.35);
+    rotateAxisWorld(b.spine2, right, bend * 0.2);
+    rotateAxisWorld(b.spine1, up, twist);
+    // Head looks up the road
+    rotateAxisWorld(b.neck, right, -bend * 0.55);
+    rotateAxisWorld(b.head, right, -bend * 0.25);
+
+    const toWorld = (v: THREE.Vector3) => lean.localToWorld(v.clone());
+    const gripL = toWorld(bike.mounts.gripL).addScaledVector(fwd, steer * 0.03 * 1);
+    const gripR = toWorld(bike.mounts.gripR).addScaledVector(fwd, -steer * 0.03);
+    const pegL = toWorld(bike.mounts.pegL);
+    const pegR = toWorld(bike.mounts.pegR);
+    let handL = gripL;
+    let handR = gripR;
+    let footL = pegL;
+    let footR = pegR;
+
+    if (action.kind === 'punch' || action.kind === 'kick') {
+      const p = Math.sin(Math.min(1, action.t / 0.32) * Math.PI);
+      const sideV = right.clone().multiplyScalar(-action.side); // +side = rider's right = bike -x
+      if (action.kind === 'punch') {
+        const sh = (action.side > 0 ? b.armR : b.armL).getWorldPosition(new THREE.Vector3());
+        const strike = sh.clone().addScaledVector(sideV, 0.68).addScaledVector(fwd, 0.15).addScaledVector(up, -0.02);
+        if (action.side > 0) handR = gripR.clone().lerp(strike, p);
+        else handL = gripL.clone().lerp(strike, p);
+      } else {
+        const hip = (action.side > 0 ? b.thighR : b.thighL).getWorldPosition(new THREE.Vector3());
+        const strike = hip.clone().addScaledVector(sideV, 0.85).addScaledVector(up, -0.2).addScaledVector(fwd, 0.05);
+        if (action.side > 0) footR = pegR.clone().lerp(strike, p);
+        else footL = pegL.clone().lerp(strike, p);
+      }
+    }
+    if (action.kind === 'celebrate') {
+      const k = Math.min(1, action.t / 0.5);
+      const sh = b.armL.getWorldPosition(new THREE.Vector3());
+      const fist = sh.clone().addScaledVector(up, 0.62).addScaledVector(right, 0.12).addScaledVector(fwd, 0.05 + Math.sin(action.t * 9) * 0.04);
+      handL = gripL.clone().lerp(fist, k);
+    }
+
+    const elbowPoleL = right.clone().multiplyScalar(0.6).addScaledVector(up, -1);
+    const elbowPoleR = right.clone().multiplyScalar(-0.6).addScaledVector(up, -1);
+    ik(b.armL, b.foreL, b.handL, handL, elbowPoleL, this.len.arm, this.len.fore);
+    ik(b.armR, b.foreR, b.handR, handR, elbowPoleR, this.len.arm, this.len.fore);
+    const kneeL = fwd.clone().addScaledVector(right, 0.9);
+    const kneeR = fwd.clone().addScaledVector(right, -0.9);
+    ik(b.thighL, b.shinL, b.footL, footL, kneeL, this.len.thigh, this.len.shin);
+    ik(b.thighR, b.shinR, b.footR, footR, kneeR, this.len.thigh, this.len.shin);
+  }
+
+  /** Thrown off: tumble along the ground with flailing limbs. Root placed by the caller. */
+  poseCrash(t: number, dt: number) {
+    this.setRunning(false);
+    this.mixer.update(dt);
+    this.resetPose();
+    const b = this.bones;
+    this.root.updateMatrixWorld(true);
+    const m = this.root.matrixWorld;
+    const local = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(m);
+    const f = Math.max(0, 1 - t / 1.5); // flailing fades as the rider comes to rest
+    const w = t * 11;
+    const hipY = this.hipsRest.y;
+    // Limbs spread out, swinging, then settle into a sprawl.
+    ik(b.armL, b.foreL, b.handL, local(0.7, hipY + 0.45 + Math.sin(w) * 0.4 * f, 0.15 + Math.cos(w * 0.8) * 0.3 * f), local(0, -1, -1), this.len.arm, this.len.fore);
+    ik(b.armR, b.foreR, b.handR, local(-0.7, hipY + 0.45 + Math.cos(w) * 0.4 * f, 0.15 + Math.sin(w * 0.9) * 0.3 * f), local(0, -1, -1), this.len.arm, this.len.fore);
+    ik(b.thighL, b.shinL, b.footL, local(0.35, hipY - 0.8 + Math.sin(w * 1.1) * 0.25 * f, 0.2 + Math.cos(w) * 0.3 * f), local(0, 0, 1), this.len.thigh, this.len.shin);
+    ik(b.thighR, b.shinR, b.footR, local(-0.35, hipY - 0.8 + Math.cos(w * 1.2) * 0.25 * f, 0.2 + Math.sin(w) * 0.3 * f), local(0, 0, 1), this.len.thigh, this.len.shin);
+  }
+
+  /** Jog back to the bike using the model's run cycle. */
+  poseRun(dt: number) {
+    this.setRunning(true);
+    this.mixer.update(dt);
+  }
+}
