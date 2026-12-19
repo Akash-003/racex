@@ -1,0 +1,85 @@
+import { ROAD_HALF_WIDTH } from './track';
+import type { RaceSim } from './sim';
+import { TOP_SPEED } from './sim';
+import type { Controls, Rider } from './types';
+
+const LOOKAHEAD = 70;
+const CANDIDATE_X = [-5.2, -3.5, -1.75, 0, 1.75, 3.5, 5.2];
+
+/** Rival behaviour: hold a racing line, dodge traffic, and pick fights by temper. */
+export function aiControls(sim: RaceSim, r: Rider): Controls {
+  const player = sim.player;
+  const sample = sim.track.sample(r.s);
+
+  // 1. Choose a line: the candidate lane with the most clear road ahead.
+  const clearance = (x: number) => {
+    let clear = LOOKAHEAD;
+    for (const car of sim.traffic) {
+      const ds = car.s - r.s;
+      if (ds < -3 || ds > LOOKAHEAD) continue;
+      if (Math.abs(car.x - x) < car.width / 2 + 0.9) {
+        // Oncoming cars close the gap far faster, so treat them as nearer.
+        const effective = car.speed < 0 ? ds * 0.4 : ds;
+        clear = Math.min(clear, effective);
+      }
+    }
+    return clear;
+  };
+  const current = clearance(r.targetX);
+  if (current < LOOKAHEAD * 0.9) {
+    let best = r.targetX;
+    let bestScore = current;
+    for (const x of CANDIDATE_X) {
+      const score = clearance(x) - Math.abs(x - r.x) * 1.5 + (x > 0 ? 4 : 0);
+      if (score > bestScore + 3) {
+        best = x;
+        bestScore = score;
+      }
+    }
+    r.targetX = best;
+  } else if (Math.abs(r.targetX) > 4 && sim.rng.next() < 0.004) {
+    r.targetX = 1.75 + (sim.rng.next() < 0.5 ? 0 : 1.75);
+  }
+
+  // 2. Fighters move in on the player when close; grudges make it more likely.
+  const ds = player.s - r.s;
+  const temper = Math.min(1, r.aggression + r.grudge);
+  const hunting = player.state === 'riding' && Math.abs(ds) < 25 && temper > 0.45 && current > 30;
+  let aimX = r.targetX;
+  if (hunting) {
+    const side = r.x < player.x ? -1 : 1;
+    aimX = Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, player.x + side * 1.3));
+  }
+
+  // 3. Steer to the line, leaning into bends to cancel the outward drift.
+  const drift = sample.curve * r.speed * r.speed * 0.17;
+  const wantVx = (aimX - r.x) * 1.6 + drift;
+  const steer = Math.max(-1, Math.min(1, wantVx / 9));
+
+  // 4. Speed: personal pace plus a mild catch-up so races stay close.
+  let pace = r.skill;
+  if (ds > 120) pace += 0.07; // player well ahead
+  else if (ds < -200) pace -= 0.08; // rival well ahead
+  if (hunting && Math.abs(ds) < 6) pace = player.speed / TOP_SPEED + Math.sign(ds) * 0.03;
+  const target = TOP_SPEED * pace;
+  const throttle = r.speed < target ? 1 : 0;
+  const brake = current < 18 && r.speed > 20 ? 0.6 : r.speed > target + 4 ? 0.3 : 0;
+
+  // 5. Attack anyone alongside, the player most of all.
+  let punch = false;
+  let kick = false;
+  if (r.attackCooldown <= 0 && sim.time > 4) {
+    for (const o of sim.riders) {
+      if (o === r || o.state !== 'riding') continue;
+      if (Math.abs(o.s - r.s) < 2.2 && Math.abs(o.x - r.x) < (r.weapon === 'none' ? 1.9 : 2.6)) {
+        const want = o.isPlayer ? temper * 0.014 : temper * 0.003;
+        if (sim.rng.next() < want) {
+          if (sim.rng.next() < 0.35) kick = true;
+          else punch = true;
+        }
+      }
+    }
+  }
+
+  return { steer, throttle, brake, nitro: ds > 60 && r.nitro > 0.5, punch, kick };
+}

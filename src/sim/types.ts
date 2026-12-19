@@ -1,0 +1,70 @@
+// Shared simulation types. The simulation only reads `Controls` and never touches
+// the renderer, so a server could run it later for online multiplayer.
+
+export interface Controls {
+  steer: number; // -1 (left) .. 1 (right)
+  throttle: number; // 0..1
+  brake: number; // 0..1
+  nitro: boolean;
+  punch: boolean; // true on the step the button was pressed
+  kick: boolean;
+}
+
+export const NO_CONTROLS: Controls = { steer: 0, throttle: 0, brake: 0, nitro: false, punch: false, kick: false };
+
+export type Weapon = 'none' | 'chain' | 'club';
+export type RiderState = 'riding' | 'crashed' | 'finished' | 'wrecked';
+
+export interface Attack {
+  kind: 'punch' | 'kick';
+  side: -1 | 1;
+  t: number; // seconds since the attack started
+}
+
+export interface Rider {
+  id: number;
+  name: string;
+  color: number;
+  isPlayer: boolean;
+  s: number;
+  x: number;
+  vx: number;
+  speed: number;
+  lean: number;
+  stamina: number; // 0..100; at 0 the rider is knocked off
+  damage: number; // bike damage 0..100; at 100 the bike is wrecked
+  nitro: number; // 0..1 tank
+  nitroOn: boolean;
+  state: RiderState;
+  crashTimer: number;
+  crash: { x: number; s: number; vx: number; vs: number; spin: number; t: number };
+  invulnerable: number;
+  weapon: Weapon;
+  attack: Attack | null;
+  attackCooldown: number;
+  finishTime: number;
+  place: number;
+  // AI personality
+  skill: number; // 0.85..1 share of top speed
+  aggression: number; // 0..1 how often they start fights
+  grudge: number; // grows when the player hits them
+  targetX: number;
+}
+
+export interface TrafficCar {
+  s: number;
+  x: number;
+  speed: number; // signed along the track: negative = oncoming
+  kind: 'car' | 'van' | 'truck';
+  color: number;
+  length: number;
+  width: number;
+}
+
+export type SimEvent =
+  | { type: 'hit'; attacker: number; target: number; kind: 'punch' | 'kick'; weapon: Weapon }
+  | { type: 'swing'; attacker: number }
+  | { type: 'crash'; rider: number; cause: 'traffic' | 'edge' | 'knockdown' }
+  | { type: 'weapon'; rider: number; weapon: Weapon }
+  | { type: 'finish'; rider: number; place: number }
+  | { type: 'wrecked'; rider: number };

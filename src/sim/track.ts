@@ -1,0 +1,104 @@
+// The track is a centreline sampled every metre. Everything in the simulation
+// lives in track space: `s` = metres along the track, `x` = metres right of centre.
+// The renderer turns track space into world space with `worldAt`.
+
+export const ROAD_HALF_WIDTH = 7; // 4 lanes of 3.5 m
+export const LANES = [-5.25, -1.75, 1.75, 5.25]; // left two oncoming, right two with us
+export const SHOULDER = 3; // gravel beyond the asphalt before the hard edge
+
+export interface TrackSection {
+  length: number; // metres
+  curve: number; // curvature at the section's peak, 1/radius (positive = right turn)
+  hill: number; // height change over the section, metres
+}
+
+export interface TrackSample {
+  px: number;
+  pz: number;
+  py: number;
+  hx: number; // heading (unit vector, forward)
+  hz: number;
+  curve: number;
+}
+
+export class Track {
+  readonly samples: TrackSample[] = [];
+  readonly length: number;
+
+  constructor(sections: TrackSection[]) {
+    let px = 0;
+    let pz = 0;
+    let py = 0;
+    let heading = 0; // radians, 0 = +z
+    for (const sec of sections) {
+      const n = Math.max(1, Math.round(sec.length));
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        // Ease curvature and height in and out so bends and hills feel smooth.
+        const ease = Math.sin(Math.PI * t);
+        const curve = sec.curve * ease;
+        const slope = (sec.hill / n) * (1 - Math.cos(2 * Math.PI * t));
+        this.samples.push({ px, pz, py, hx: Math.sin(heading), hz: Math.cos(heading), curve });
+        heading -= curve; // one metre per sample
+        px += Math.sin(heading);
+        pz += Math.cos(heading);
+        py += slope;
+      }
+    }
+    this.length = this.samples.length - 1;
+  }
+
+  sample(s: number): TrackSample {
+    const i = Math.max(0, Math.min(this.samples.length - 1, Math.floor(s)));
+    return this.samples[i]!;
+  }
+
+  /** World position of a point at track distance `s`, `x` metres right of centre. */
+  worldAt(s: number, x: number, out: { x: number; y: number; z: number }) {
+    const clamped = Math.max(0, Math.min(this.length - 0.001, s));
+    const i = Math.floor(clamped);
+    const f = clamped - i;
+    const a = this.samples[i]!;
+    const b = this.samples[Math.min(i + 1, this.samples.length - 1)]!;
+    const hx = a.hx + (b.hx - a.hx) * f;
+    const hz = a.hz + (b.hz - a.hz) * f;
+    // Right of heading (hx, hz) on the ground plane is (-hz, hx).
+    out.x = a.px + (b.px - a.px) * f - hz * x;
+    out.z = a.pz + (b.pz - a.pz) * f + hx * x;
+    out.y = a.py + (b.py - a.py) * f;
+    return out;
+  }
+
+  headingAt(s: number) {
+    const a = this.sample(s);
+    return Math.atan2(a.hx, a.hz);
+  }
+}
+
+/** Coastal highway: about 7 km of sweepers, a few tight bends and rolling hills. */
+export function coastalHighway(): Track {
+  const R = (radius: number) => 1 / radius;
+  const first: TrackSection[] = [
+    { length: 320, curve: 0, hill: 0 },
+    { length: 260, curve: R(220), hill: 6 },
+    { length: 200, curve: 0, hill: -4 },
+    { length: 300, curve: -R(260), hill: 10 },
+    { length: 180, curve: 0, hill: 0 },
+    { length: 160, curve: R(120), hill: -8 },
+    { length: 140, curve: -R(140), hill: 0 },
+    { length: 400, curve: 0, hill: 14 },
+    { length: 280, curve: R(300), hill: -14 },
+    { length: 220, curve: -R(180), hill: 4 },
+    { length: 160, curve: 0, hill: 0 },
+    { length: 180, curve: R(110), hill: 0 },
+    { length: 260, curve: 0, hill: -8 },
+    { length: 340, curve: -R(320), hill: 8 },
+    { length: 200, curve: R(200), hill: 0 },
+    { length: 220, curve: 0, hill: 6 },
+    { length: 180, curve: -R(130), hill: -6 },
+    { length: 400, curve: 0, hill: 0 },
+  ];
+  // The second half mirrors the first half's bends with gentler hills.
+  const second = first.slice(1, 13).map((sec) => ({ length: sec.length, curve: -sec.curve * 0.9, hill: -sec.hill * 0.6 }));
+  return new Track([...first, ...second, { length: 300, curve: 0, hill: 0 }]);
+}

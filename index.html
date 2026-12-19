@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d0f14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>RaceX</title>
+    <meta name="claude:search" content="RaceX is a browser motorcycle combat racing game in stylised low-poly 3D. You ride a superbike down a sunset coastal highway against five rivals, dodging two-way traffic while punching and kicking riders alongside you. Plays with keyboard, gamepad or touch on phones in landscape. An arcade bike racer and brawler." />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="panel pos"><span id="pos">4</span><small>/<span id="pos-of">6</span></small></div>
+        <div class="progress"><div id="progress-track"></div><div class="flag">FINISH</div></div>
+        <div class="panel speed"><span id="speed">0</span><small>km/h</small>
+          <div class="bar nitro"><i id="nitro"></i></div>
+        </div>
+      </div>
+      <div class="hud-bottom">
+        <div class="panel status">
+          <div class="row"><label>Stamina</label><div class="bar stamina"><i id="stamina"></i></div></div>
+          <div class="row"><label>Bike</label><div class="bar damage"><i id="damage"></i></div></div>
+          <div class="weapon" id="weapon"></div>
+        </div>
+      </div>
+      <div id="rival" class="panel rival hidden"><label id="rival-name">Vex</label><div class="bar stamina"><i id="rival-stamina"></i></div></div>
+      <div id="countdown" class="countdown"></div>
+      <div id="toast" class="toast"></div>
+      <button id="pause-btn" class="icon-btn" aria-label="Pause">II</button>
+    </div>
+
+    <div id="touch" class="hidden">
+      <div class="touch-left">
+        <div class="steer-pads hidden" id="steer-pads">
+          <button class="tbtn" data-action="left" aria-label="Steer left">◀</button>
+          <button class="tbtn" data-action="right" aria-label="Steer right">▶</button>
+        </div>
+        <button class="tbtn brake" data-action="brake">BRAKE</button>
+      </div>
+      <div class="touch-right">
+        <button class="tbtn nitro" data-action="nitro">NITRO</button>
+        <button class="tbtn kick" data-action="kick">KICK</button>
+        <button class="tbtn punch" data-action="punch">PUNCH</button>
+      </div>
+    </div>
+
+    <div id="start" class="screen">
+      <div class="card">
+        <h1>Race<span>X</span></h1>
+        <p class="tag">Coastal Highway · prototype</p>
+        <button id="start-btn" class="cta">Ride</button>
+        <div class="help desktop-only">
+          <div><kbd>↑</kbd><kbd>↓</kbd> throttle / brake</div>
+          <div><kbd>←</kbd><kbd>→</kbd> steer</div>
+          <div><kbd>J</kbd><kbd>L</kbd> punch · <kbd>K</kbd> kick</div>
+          <div><kbd>Space</kbd> nitro · <kbd>Esc</kbd> pause</div>
+          <div class="muted">Gamepads work too.</div>
+        </div>
+        <div class="help touch-only">
+          <div>Tilt your phone to steer. Throttle is automatic.</div>
+          <div class="muted">Hold it the way you want to ride, then tap Ride.</div>
+          <label class="toggle"><input type="checkbox" id="opt-pads" /> Use on-screen steering instead of tilt</label>
+        </div>
+      </div>
+    </div>
+
+    <div id="pause" class="screen hidden">
+      <div class="card">
+        <h2>Paused</h2>
+        <button id="resume-btn" class="cta">Resume</button>
+        <button id="restart-btn" class="ghost">Restart race</button>
+        <label class="toggle"><input type="checkbox" id="opt-mute" /> Mute sound</label>
+        <label class="toggle touch-only"><input type="checkbox" id="opt-pads2" /> On-screen steering instead of tilt</label>
+        <label class="toggle touch-only"><input type="checkbox" id="opt-invert" /> Invert tilt</label>
+        <button id="recal-btn" class="ghost touch-only">Recalibrate tilt</button>
+      </div>
+    </div>
+
+    <div id="finish" class="screen hidden">
+      <div class="card">
+        <h2 id="finish-title">Finished</h2>
+        <p id="finish-sub" class="tag"></p>
+        <ol id="results"></ol>
+        <button id="again-btn" class="cta">Race again</button>
+      </div>
+    </div>
+
+    <div id="rotate" class="screen rotate">
+      <div class="phone"></div>
+      <p>Turn your phone sideways to ride</p>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
