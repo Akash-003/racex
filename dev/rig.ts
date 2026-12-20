@@ -25,7 +25,7 @@ actions.forEach((a, i) => {
   if (q.get('norider')) return;
   rig.mount(bike);
   s.updateMatrixWorld(true);
-  rig.poseOnBike(bike, a, 0.6, 0, 0.016);
+  rig.poseOnBike(bike, a, Number(q.get('tuck') ?? 0.6), 0, 0.016);
 });
 const cam = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.1, 100);
 if (view === 'side') { cam.position.set(0, 1.6, 12); }

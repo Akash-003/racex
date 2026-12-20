@@ -57,6 +57,60 @@ function ik(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D, t
   aim(lower, end, target);
 }
 
+/**
+ * One-piece race leathers painted over the model's own texture: a dark leather base keeps the
+ * texture's creases, the torso, shoulders and outer thighs carry the team colour, with a white
+ * waist band and knee sliders, and black gloves and boots. Zones are picked in the model's
+ * bind pose (Z up, centimetres), so they stay put as the rider moves.
+ */
+function leathers(src: THREE.MeshStandardMaterial, color: number) {
+  const mat = new THREE.MeshPhysicalMaterial();
+  THREE.MeshStandardMaterial.prototype.copy.call(mat, src);
+  mat.color.setHex(0xffffff);
+  mat.roughness = 0.42;
+  mat.metalness = 0.0;
+  mat.clearcoat = 0.2;
+  mat.clearcoatRoughness = 0.45;
+  mat.envMapIntensity = 0.5;
+  const uTeam = { value: new THREE.Color(color) };
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uTeam = uTeam;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;\nuniform vec3 uTeam;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          float detail = 0.65 + 0.7 * lum;
+          float x = abs(vBind.x); float y = vBind.y; float z = vBind.z;
+          vec3 leather = vec3(0.018, 0.019, 0.022) * detail;
+          // Torso and shoulders, tapering down the upper arms
+          float torso = step(102.0, z) * step(z, 150.0) * step(x, 21.0);
+          float shoulder = step(128.0, z) * step(z, 152.0) * step(x, 52.0) * step(z, 150.0 - (x - 21.0) * 0.4 + 10.0);
+          // Outer thighs and calves: a team-colour flash down the side of each leg
+          float legSide = step(22.0, z) * step(z, 95.0) * step(13.0, x);
+          float team = max(max(torso, shoulder), legSide);
+          vec3 c = mix(leather, uTeam * detail, team);
+          // White waist band and knee sliders
+          float waist = step(96.0, z) * step(z, 102.0) * step(x, 22.0);
+          float knee = step(46.0, z) * step(z, 54.0) * step(y, -7.0) * step(5.0, x);
+          c = mix(c, vec3(0.86) * detail, max(waist, knee));
+          // Black gloves and boots
+          float glove = step(68.0, x);
+          float boot = step(z, 18.0);
+          c = mix(c, vec3(0.012) * detail, max(glove, boot));
+          diffuseColor.rgb = c;
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'leathers';
+  return mat;
+}
+
 interface Bones {
   hips: THREE.Bone;
   spine: THREE.Bone;
@@ -99,19 +153,12 @@ export class RiderRig {
     const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
     this.root = new THREE.Group();
     this.root.add(model);
-    // Race leathers: the rider's colour, bright enough to read at speed.
-    const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.12);
     model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
       if (m.isSkinnedMesh) {
         m.castShadow = true;
         m.frustumCulled = false;
-        const mat = (m.material as THREE.MeshStandardMaterial).clone();
-        if (!/visor/i.test(m.name)) mat.color.copy(tint);
-        mat.envMapIntensity = 0.45;
-        mat.roughness = 0.5;
-        mat.metalness = 0.05;
-        m.material = mat;
+        m.material = /visor/i.test(m.name) ? (m.material as THREE.Material).clone() : leathers(m.material as THREE.MeshStandardMaterial, color);
       }
     });
     const find = (n: string) => {
@@ -166,11 +213,11 @@ export class RiderRig {
     const headLen = hp.distanceTo(tp);
     const helmet = new THREE.Group();
     const shellMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.3, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03 });
-    const r = headLen * 0.56;
+    const r = headLen * 0.5;
     const shell = new THREE.Mesh(new THREE.SphereGeometry(r, 40, 28), shellMat);
-    shell.scale.set(0.98, 1.0, 1.12);
+    shell.scale.set(0.93, 0.98, 1.1);
     // White racing stripe over the crown
-    const stripeMat = new THREE.MeshPhysicalMaterial({ color: 0xf2f2f2, roughness: 0.3, clearcoat: 1 });
+    const stripeMat = new THREE.MeshPhysicalMaterial({ color: 0x111214, roughness: 0.35, clearcoat: 1 });
     const stripe = new THREE.Group();
     for (const phi of [Math.PI / 2, -Math.PI / 2]) {
       const band = new THREE.Mesh(new THREE.SphereGeometry(r * 1.006, 40, 28, phi - 0.17, 0.34, 0, Math.PI * (phi > 0 ? 0.2 : 0.62)), stripeMat);
@@ -186,7 +233,16 @@ export class RiderRig {
     chin.scale.set(1.05, 0.7, 1.0);
     chin.position.set(0, -r * 0.62, r * 0.42);
     for (const m of [shell, visor, chin]) m.castShadow = true;
-    helmet.add(shell, stripe, visor, chin);
+    // Small rear spoiler and a white lower trim
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(r * 0.9, r * 0.1, r * 0.35), stripeMat);
+    spoiler.position.set(0, r * 0.45, -r * 1.0);
+    spoiler.rotation.x = -0.5;
+    const trimMat = new THREE.MeshPhysicalMaterial({ color: 0xf0f0f0, roughness: 0.3, clearcoat: 1 });
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.86, r * 0.06, 8, 40), trimMat);
+    trim.rotation.x = Math.PI / 2 + 0.35;
+    trim.position.set(0, -r * 0.5, -r * 0.05);
+    trim.scale.set(1, 1.2, 1);
+    helmet.add(shell, stripe, visor, chin, spoiler, trim);
     // Place in world space around the skull, then express that relative to the head bone.
     const world = new THREE.Matrix4().compose(
       hp.clone().lerp(tp, 0.55).add(new THREE.Vector3(0, 0, headLen * 0.05)),
@@ -235,7 +291,7 @@ export class RiderRig {
     const up = new THREE.Vector3(0, 1, 0).transformDirection(lean.matrixWorld);
     const fwd = new THREE.Vector3(0, 0, 1).transformDirection(lean.matrixWorld);
 
-    let bend = 0.95 + tuck * 0.35;
+    let bend = 1.05 + tuck * 0.5;
     let twist = 0;
     if (action.kind === 'celebrate') bend = 0.15;
     if (action.kind === 'punch' || action.kind === 'kick') {
