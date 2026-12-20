@@ -21,9 +21,10 @@ const RIVAL_TRIMS: { accent: number; rim: number }[] = [
   { accent: 0x111111, rim: 0xc9a04a },
   { accent: 0xf0c020, rim: 0xd0d4da },
 ];
+const RACE_NUMBERS = [21, 8, 64, 17, 52, 35];
 function bikeFor(r: Rider): SportBike {
   const trim = r.isPlayer ? PLAYER_LOOK : RIVAL_TRIMS[r.id % RIVAL_TRIMS.length]!;
-  return buildSportBike(r.color, trim.accent, r.bike.kind as BikeStyle, trim.rim);
+  return buildSportBike(r.color, trim.accent, r.bike.kind as BikeStyle, trim.rim, RACE_NUMBERS[r.id % RACE_NUMBERS.length]);
 }
 import { buildCar, type CarModel } from './cars';
 import { RiderRig, type RiderAction } from './rider';

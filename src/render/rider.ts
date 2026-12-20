@@ -99,7 +99,8 @@ export class RiderRig {
     const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
     this.root = new THREE.Group();
     this.root.add(model);
-    const tint = new THREE.Color(color).lerp(new THREE.Color(0x30343c), 0.35).multiplyScalar(0.7);
+    // Race leathers: the rider's colour, bright enough to read at speed.
+    const tint = new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.12);
     model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
       if (m.isSkinnedMesh) {
@@ -108,7 +109,8 @@ export class RiderRig {
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
         if (!/visor/i.test(m.name)) mat.color.copy(tint);
         mat.envMapIntensity = 0.45;
-        mat.roughness = Math.max(mat.roughness ?? 0.6, 0.65);
+        mat.roughness = 0.5;
+        mat.metalness = 0.05;
         m.material = mat;
       }
     });
@@ -148,10 +150,52 @@ export class RiderRig {
     const b = this.bones;
     this.len = { arm: dist(b.armL, b.foreL), fore: dist(b.foreL, b.handL), thigh: dist(b.thighL, b.shinL), shin: dist(b.shinL, b.footL) };
     b.hips.getWorldPosition(this.hipsRest);
+    this.addHelmet(color);
 
     this.mixer = new THREE.AnimationMixer(model);
     const run = gltf.animations.find((a) => /run/i.test(a.name))!;
     this.runAction = this.mixer.clipAction(run);
+  }
+
+  /** A glossy full-face race helmet with a mirrored visor, fixed to the head bone. */
+  private addHelmet(color: number) {
+    const head = this.bones.head;
+    const top = head.children.find((c) => /HeadTop/i.test(c.name));
+    const hp = head.getWorldPosition(new THREE.Vector3());
+    const tp = top ? top.getWorldPosition(new THREE.Vector3()) : hp.clone().add(new THREE.Vector3(0, 0.2, 0));
+    const headLen = hp.distanceTo(tp);
+    const helmet = new THREE.Group();
+    const shellMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.3, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03 });
+    const r = headLen * 0.56;
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(r, 40, 28), shellMat);
+    shell.scale.set(0.98, 1.0, 1.12);
+    // White racing stripe over the crown
+    const stripeMat = new THREE.MeshPhysicalMaterial({ color: 0xf2f2f2, roughness: 0.3, clearcoat: 1 });
+    const stripe = new THREE.Group();
+    for (const phi of [Math.PI / 2, -Math.PI / 2]) {
+      const band = new THREE.Mesh(new THREE.SphereGeometry(r * 1.006, 40, 28, phi - 0.17, 0.34, 0, Math.PI * (phi > 0 ? 0.2 : 0.62)), stripeMat);
+      band.scale.copy(shell.scale);
+      stripe.add(band);
+    }
+    const visor = new THREE.Mesh(
+      new THREE.SphereGeometry(r * 1.02, 40, 20, Math.PI / 2 - 0.95, 1.9, Math.PI * 0.36, Math.PI * 0.22),
+      new THREE.MeshPhysicalMaterial({ color: 0x0c1218, metalness: 1, roughness: 0.04, clearcoat: 1, iridescence: 0.8, iridescenceIOR: 1.6 }),
+    );
+    visor.scale.copy(shell.scale);
+    const chin = new THREE.Mesh(new THREE.SphereGeometry(r * 0.72, 24, 16), shellMat);
+    chin.scale.set(1.05, 0.7, 1.0);
+    chin.position.set(0, -r * 0.62, r * 0.42);
+    for (const m of [shell, visor, chin]) m.castShadow = true;
+    helmet.add(shell, stripe, visor, chin);
+    // Place in world space around the skull, then express that relative to the head bone.
+    const world = new THREE.Matrix4().compose(
+      hp.clone().lerp(tp, 0.55).add(new THREE.Vector3(0, 0, headLen * 0.05)),
+      new THREE.Quaternion(),
+      new THREE.Vector3(1, 1, 1),
+    );
+    const local = new THREE.Matrix4().copy(head.matrixWorld).invert().multiply(world).multiply(new THREE.Matrix4().makeScale(1, 1, 1));
+    local.decompose(helmet.position, helmet.quaternion, helmet.scale);
+    head.add(helmet);
   }
 
   private resetPose() {

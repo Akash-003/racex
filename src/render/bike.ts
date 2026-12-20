@@ -45,16 +45,49 @@ export function smooth(points: P[], n = 48): P[] {
  * Clear-coated paint whose livery (a swept flash, tail stripe and black belly)
  * is drawn per pixel from the body's local position, so the edges stay crisp.
  */
-function liveryMaterial(color: number, accentColor: number) {
-  const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.3, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.06 });
+/** Side decals: a racing-number board (top half) and an original team script (bottom half). */
+function decalTexture(num: number, accent: string) {
+  const { c, g } = canvas(512, 512);
+  g.clearRect(0, 0, 512, 512);
+  // Number board
+  g.fillStyle = '#f4f4f2';
+  g.beginPath();
+  g.ellipse(256, 128, 150, 110, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#111';
+  g.font = 'italic 900 170px "Arial Black", Impact, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(String(num), 256, 136);
+  // Team script with a small stripe
+  g.font = 'italic 900 96px "Arial Black", Impact, sans-serif';
+  g.fillStyle = '#ffffff';
+  g.fillText('RACEX', 256, 360);
+  g.fillStyle = accent;
+  g.fillRect(70, 430, 372, 14);
+  g.font = 'bold 40px Arial, sans-serif';
+  g.fillStyle = '#ffffff';
+  g.fillText('COASTAL RACING', 256, 482);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+function liveryMaterial(color: number, accentColor: number, num = 21) {
+  // Metallic base under a deep clear coat, like a race fairing.
+  const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.04 });
   const uAccent = { value: new THREE.Color(accentColor) };
+  const accentCss = '#' + new THREE.Color(accentColor).getHexString();
+  const uDecal = { value: decalTexture(num, accentCss === '#111111' ? '#e8c44a' : accentCss) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uAccent = uAccent;
+    sh.uniforms.uDecal = uDecal;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBody;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBody = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBody;\nuniform vec3 uAccent;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBody;\nuniform vec3 uAccent;\nuniform sampler2D uDecal;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -67,7 +100,23 @@ function liveryMaterial(color: number, accentColor: number) {
           float tail = smoothstep(tl - aa, tl + aa, y) * (1.0 - smoothstep(tl + 0.035 - aa, tl + 0.035 + aa, y)) * step(z, -0.45) * smoothstep(0.03, 0.05, ax);
           float belly = 1.0 - smoothstep(0.36, 0.37, y - (z > 0.6 ? (z - 0.6) * 0.5 : 0.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, max(flash, tail));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03), belly * step(-0.1, z));
+          // Carbon-fibre twill on the belly pan
+          vec2 cg = vec2(z + y, z - y) * 160.0;
+          float weave = mod(floor(cg.x) + floor(cg.y * 0.5), 2.0);
+          vec3 carbon = mix(vec3(0.018), vec3(0.06, 0.062, 0.068), weave * (0.6 + 0.4 * fract(cg.x)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, carbon, belly * step(-0.1, z));
+          // Side decals: number board on the fairing, team script on the tail. Reads correctly from each side.
+          float side = sign(vBody.x);
+          vec2 nb = vec2((side > 0.0 ? 0.98 - z : z - 0.48) / 0.5, (y - 0.6) / 0.36);
+          if (ax > 0.08 && nb.x > 0.0 && nb.x < 1.0 && nb.y > 0.0 && nb.y < 1.0 && z > 0.45) {
+            vec4 d = texture2D(uDecal, vec2(nb.x, 0.5 + nb.y * 0.5));
+            diffuseColor.rgb = mix(diffuseColor.rgb, d.rgb, d.a);
+          }
+          vec2 tb = vec2((side > 0.0 ? -0.5 - z : z + 1.0) / 0.5, (y - 0.86) / 0.2);
+          if (ax > 0.03 && tb.x > 0.0 && tb.x < 1.0 && tb.y > 0.0 && tb.y < 1.0) {
+            vec4 d = texture2D(uDecal, vec2(tb.x, tb.y * 0.5));
+            diffuseColor.rgb = mix(diffuseColor.rgb, d.rgb, d.a);
+          }
           float nose = smoothstep(1.035, 1.04, z);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02), nose);
         }`,
@@ -367,8 +416,8 @@ const BARS: Record<BikeStyle, { x: number; y: number; sweep: number }> = {
   tourer: { x: 0.32, y: 0.06, sweep: 0.15 },
 };
 
-export function buildSportBike(color: number, accentColor: number, style: BikeStyle = 'super', rimHex?: number): SportBike {
-  const paint = liveryMaterial(color, accentColor);
+export function buildSportBike(color: number, accentColor: number, style: BikeStyle = 'super', rimHex?: number, num = 21): SportBike {
+  const paint = liveryMaterial(color, accentColor, num);
   const screenLift = style === 'tourer' ? 0.2 : 0;
   const accent = new THREE.MeshPhysicalMaterial({ color: accentColor, roughness: 0.3, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.1 });
   const root = new THREE.Group();
