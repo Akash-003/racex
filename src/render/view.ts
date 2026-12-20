@@ -136,6 +136,7 @@ export class View {
   /** Swap in a fresh race on the same track (the world and models are reused). */
   reset(sim: RaceSim) {
     this.sim = sim;
+    this.prev = new Float64Array(0);
     this.shake = 0;
     this.riders.forEach((v) => {
       v.prevState = 'riding';
@@ -175,6 +176,9 @@ export class View {
 
   private updateRider(r: Rider, v: RiderView, dt: number, near: boolean) {
     const { bike, rig } = v;
+    const i = this.riders.indexOf(v);
+    const rs = this.riderS(i);
+    const rx = this.riderX(i);
     // State changes
     if (r.state !== v.prevState) {
       if (r.state === 'crashed') {
@@ -195,7 +199,7 @@ export class View {
       v.slideYawSpeed *= Math.exp(-2 * dt);
       v.slideYaw += v.slideYawSpeed * dt;
     }
-    this.placeOnTrack(bike.root, r.s, r.x, v.slideYaw);
+    this.placeOnTrack(bike.root, rs, rx, v.slideYaw);
     bike.lean.rotation.z = r.state === 'crashed' ? r.lean : r.lean * MAX_LEAN;
     const spin = (r.speed / 0.31) * dt;
     bike.frontWheel.rotation.x += spin;
@@ -216,7 +220,7 @@ export class View {
       const k = r.crash;
       const t = k.t;
       if (t < 1.9) {
-        this.placeOnTrack(rig.root, k.s, k.x);
+        this.placeOnTrack(rig.root, this.crashS(i), this.crashX(i));
         // Tumble: bounce, roll and pitch that fade as the rider slides to a stop.
         const f = Math.max(0, 1 - t / 1.5);
         const roll = k.spin * (1 - Math.exp(-t * 2.2)) * 0.6;
@@ -228,8 +232,8 @@ export class View {
       } else {
         // Get up and jog back to the bike.
         const run = Math.min(1, (t - 1.9) / 0.8);
-        const s = k.s + (r.s - k.s) * run;
-        const x = k.x + (r.x - k.x) * run;
+        const s = k.s + (rs - k.s) * run;
+        const x = k.x + (rx - k.x) * run;
         this.placeOnTrack(rig.root, s, x, k.s > r.s ? Math.PI : 0);
         rig.poseRun(dt);
       }
@@ -243,12 +247,36 @@ export class View {
     rig.poseOnBike(bike, action, Math.min(1, r.speed / TOP_SPEED), steer, dt);
   }
 
+  // Render interpolation: the sim steps at a fixed 60 Hz while screens refresh at other rates,
+  // so positions are blended between the last two steps to keep motion smooth.
+  private prev = new Float64Array(0);
+  private alpha = 1;
+  /** Call before every sim step. */
+  snapshot() {
+    const sim = this.sim;
+    const n = sim.riders.length * 4 + sim.traffic.length * 2;
+    if (this.prev.length !== n) this.prev = new Float64Array(n);
+    let j = 0;
+    for (const r of sim.riders) { this.prev[j++] = r.s; this.prev[j++] = r.x; this.prev[j++] = r.crash.s; this.prev[j++] = r.crash.x; }
+    for (const c of sim.traffic) { this.prev[j++] = c.s; this.prev[j++] = c.x; }
+  }
+  private mix(prev: number | undefined, cur: number) {
+    if (prev === undefined || Math.abs(cur - prev) > 20) return cur; // respawns and recycles jump
+    return prev + (cur - prev) * this.alpha;
+  }
+  private riderS(i: number) { return this.mix(this.prev[i * 4], this.sim.riders[i]!.s); }
+  private riderX(i: number) { return this.mix(this.prev[i * 4 + 1], this.sim.riders[i]!.x); }
+  private crashS(i: number) { return this.mix(this.prev[i * 4 + 2], this.sim.riders[i]!.crash.s); }
+  private crashX(i: number) { return this.mix(this.prev[i * 4 + 3], this.sim.riders[i]!.crash.x); }
+
   private updateCamera(dt: number, snap = false) {
     const p = this.sim.player;
     const track = this.sim.track;
     const speedK = Math.min(1, p.speed / TOP_SPEED);
-    const followS = p.state === 'crashed' ? Math.min(p.crash.s, p.s + 30) : p.s;
-    const followX = p.state === 'crashed' ? p.crash.x : p.x;
+    const pi = this.sim.riders.indexOf(p);
+    const ps = this.riderS(pi);
+    const followS = p.state === 'crashed' ? Math.min(this.crashS(pi), ps + 30) : ps;
+    const followX = p.state === 'crashed' ? this.crashX(pi) : this.riderX(pi);
     const k = snap ? 1 : 1 - Math.exp(-dt * 6);
 
     if (this.cameraMode === 'chase') {
@@ -256,9 +284,8 @@ export class View {
       const back = 5.6 + speedK * 1.4;
       const cam = track.worldAt(followS - back, this.camX, this.tmp);
       const target = new THREE.Vector3(cam.x, cam.y + 2.35 + speedK * 0.15, cam.z);
-      // Smooth only small residuals so the camera never trails at speed.
-      if (snap || this.camPos.distanceTo(target) > 4) this.camPos.copy(target);
-      else this.camPos.lerp(target, 1 - Math.exp(-dt * 18));
+      // Locked to the player along the road; sideways and height are already smoothed via camX.
+      this.camPos.copy(target);
       const look = track.worldAt(followS + 14, this.camX * 0.85, this.tmp2);
       this.camLook.set(look.x, look.y + 0.9, look.z);
     } else {
@@ -299,7 +326,8 @@ export class View {
     w.sun.target.updateMatrixWorld();
   }
 
-  render(dt: number) {
+  render(dt: number, alpha = 1) {
+    this.alpha = alpha;
     const sim = this.sim;
     const ps = sim.player.s;
     sim.riders.forEach((r, i) => this.updateRider(r, this.riders[i]!, dt, Math.abs(r.s - ps) < 160 || r.isPlayer));
@@ -310,7 +338,8 @@ export class View {
       if (!visible) return;
       for (const [kind, g] of Object.entries(m.variants)) g.visible = kind === c.kind;
       m.setColor(c.color);
-      this.placeOnTrack(m.root, c.s, c.x, c.speed < 0 ? Math.PI : 0);
+      const o = this.sim.riders.length * 4 + i * 2;
+      this.placeOnTrack(m.root, this.mix(this.prev[o], c.s), this.mix(this.prev[o + 1], c.x), c.speed < 0 ? Math.PI : 0);
     });
     this.updateCamera(dt);
     this.world.update(dt, this.camera);

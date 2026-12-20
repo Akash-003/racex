@@ -360,6 +360,7 @@ function frame(now: number) {
     const controls = mode === 'racing' ? input.read() : { ...IDLE };
     view.playerSteer = controls.steer;
     while (acc >= STEP) {
+      view.snapshot();
       sim.step(STEP, controls);
       controls.punch = controls.kick = false;
       acc -= STEP;
@@ -376,12 +377,13 @@ function frame(now: number) {
     // Riders keep rolling to a stop behind the results.
     acc += dt;
     while (acc >= STEP) {
+      view.snapshot();
       sim.step(STEP, { ...IDLE, brake: 0.5 });
       acc -= STEP;
     }
     sim.events.length = 0;
   }
-  view.render(dt);
+  view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' ? Math.min(1, acc / STEP) : 1);
   requestAnimationFrame(frame);
 }
 
@@ -409,5 +411,8 @@ void boot();
   },
   get mode() {
     return mode;
+  },
+  get view() {
+    return view;
   },
 };
