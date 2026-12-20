@@ -18,25 +18,20 @@ function tex(c: HTMLCanvasElement, srgb = true) {
 
 export function asphaltTexture(aniso: number) {
   const { c, g } = canvas(512, 1024);
-  g.fillStyle = '#34363c';
+  // Neutral grey (#808080) is replaced in the road shader by the scanned asphalt photo;
+  // darker or brighter areas here shade it, and the paint stays as drawn.
+  g.fillStyle = '#808080';
   g.fillRect(0, 0, 512, 1024);
-  // Aggregate speckle
-  for (let i = 0; i < 26000; i++) {
-    const v = 38 + Math.random() * 40;
-    g.fillStyle = `rgba(${v},${v},${v + 4},${0.35 + Math.random() * 0.4})`;
-    const s = Math.random() < 0.9 ? 1.2 : 2.4;
-    g.fillRect(Math.random() * 512, Math.random() * 1024, s, s);
-  }
   const W = 512 / (ROAD_HALF_WIDTH * 2);
   const at = (x: number) => (x + ROAD_HALF_WIDTH) * W;
   // Darker wheel tracks worn into each lane
-  g.fillStyle = 'rgba(15,15,18,0.18)';
+  g.fillStyle = 'rgba(0,0,0,0.14)';
   for (const lane of [-5.25, -1.75, 1.75, 5.25]) {
     for (const off of [-0.8, 0.8]) g.fillRect(at(lane + off) - 0.45 * W, 0, 0.9 * W, 1024);
   }
   // Patches and cracks
   for (let i = 0; i < 6; i++) {
-    g.fillStyle = `rgba(20,20,24,${0.12 + Math.random() * 0.1})`;
+    g.fillStyle = `rgba(0,0,0,${0.1 + Math.random() * 0.1})`;
     g.fillRect(Math.random() * 480, Math.random() * 1000, 20 + Math.random() * 80, 30 + Math.random() * 120);
   }
   g.strokeStyle = 'rgba(12,12,14,0.5)';
@@ -68,7 +63,7 @@ export function asphaltTexture(aniso: number) {
   paint(3.5, 0.12, '#e6e6e6', true);
   // Wear on the paint
   for (let i = 0; i < 4000; i++) {
-    g.fillStyle = 'rgba(52,54,60,0.5)';
+    g.fillStyle = 'rgba(128,128,128,0.5)';
     g.fillRect(Math.random() * 512, Math.random() * 1024, 2, 2);
   }
   const t = tex(c);
@@ -222,5 +217,84 @@ export function smokeTexture() {
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 64);
+  return tex(c);
+}
+
+/** A conifer branch seen from above: a twig with dense needles, transparent around it. */
+export function needleTexture() {
+  const { c, g } = canvas(256, 128);
+  g.clearRect(0, 0, 256, 128);
+  const twig = (x0: number, y0: number, x1: number, y1: number, len: number, depth: number) => {
+    g.strokeStyle = '#4a3a26';
+    g.lineWidth = depth === 0 ? 3 : 1.5;
+    g.beginPath();
+    g.moveTo(x0, y0);
+    g.lineTo(x1, y1);
+    g.stroke();
+    const n = Math.floor(Math.hypot(x1 - x0, y1 - y0) / 2.2);
+    for (let i = 0; i < n; i++) {
+      const t = i / n;
+      const x = x0 + (x1 - x0) * t;
+      const y = y0 + (y1 - y0) * t;
+      const taper = 1 - t * 0.6;
+      for (const side of [-1, 1]) {
+        const a = Math.atan2(y1 - y0, x1 - x0) + side * (0.9 + Math.random() * 0.5);
+        const l = len * taper * (0.7 + Math.random() * 0.5);
+        const shade = 0.6 + Math.random() * 0.55;
+        g.strokeStyle = `rgb(${Math.round(38 * shade)}, ${Math.round(82 * shade)}, ${Math.round(44 * shade)})`;
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+        g.stroke();
+      }
+    }
+  };
+  twig(4, 64, 250, 64, 26, 0);
+  for (let i = 0; i < 7; i++) {
+    const x = 30 + i * 30;
+    const side = i % 2 ? -1 : 1;
+    twig(x, 64, x + 40, 64 + side * (30 + Math.random() * 12), 14, 1);
+  }
+  return tex(c);
+}
+
+/** Broadleaf foliage cluster with soft edges, for bushes. */
+export function foliageTexture() {
+  const { c, g } = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  for (let i = 0; i < 260; i++) {
+    const r = Math.sqrt(Math.random()) * 54;
+    const a = Math.random() * Math.PI * 2;
+    const x = 64 + Math.cos(a) * r;
+    const y = 64 + Math.sin(a) * r;
+    const s = 0.55 + Math.random() * 0.6 - (r / 54) * 0.2;
+    g.fillStyle = `rgb(${Math.round(70 * s)}, ${Math.round(112 * s)}, ${Math.round(48 * s)})`;
+    g.beginPath();
+    g.ellipse(x, y, 5 + Math.random() * 3, 2.5 + Math.random() * 1.5, Math.random() * Math.PI, 0, Math.PI * 2);
+    g.fill();
+  }
+  return tex(c);
+}
+
+/** A tuft of grass blades, rooted along the bottom edge. */
+export function grassTuftTexture() {
+  const { c, g } = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  for (let i = 0; i < 70; i++) {
+    const x = 10 + Math.random() * 108;
+    const h = 50 + Math.random() * 74;
+    const bend = (Math.random() - 0.5) * 40;
+    const s = 0.65 + Math.random() * 0.5;
+    const dry = Math.random() < 0.2;
+    g.strokeStyle = dry
+      ? `rgb(${Math.round(150 * s)}, ${Math.round(140 * s)}, ${Math.round(80 * s)})`
+      : `rgb(${Math.round(78 * s)}, ${Math.round(120 * s)}, ${Math.round(48 * s)})`;
+    g.lineWidth = 1.5 + Math.random() * 1.5;
+    g.beginPath();
+    g.moveTo(x, 128);
+    g.quadraticCurveTo(x + bend * 0.3, 128 - h * 0.6, x + bend, 128 - h);
+    g.stroke();
+  }
   return tex(c);
 }

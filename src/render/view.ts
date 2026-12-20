@@ -74,14 +74,16 @@ export class View {
     this.pixelRatio = Math.min(devicePixelRatio, quality.maxPixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.8;
+    this.renderer.toneMappingExposure = 0.85;
     this.renderer.shadowMap.enabled = quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    this.scene.fog = new THREE.Fog(FOG_COLOR, 140, quality.mobile ? 1600 : 2600);
+    this.scene.fog = new THREE.Fog(FOG_COLOR, 350, quality.mobile ? 2200 : 3800);
     this.world = buildWorld(sim.track, this.renderer, assets, { shadows: quality.shadows, mobile: quality.mobile });
     this.scene.environment = this.world.envMap;
-    this.scene.environmentIntensity = 0.75;
+    this.scene.environmentIntensity = 0.65;
+    // Turn the photo so its sun lines up with the scene's sun.
+    this.scene.environmentRotation.y = Math.atan2(this.world.sunDir.z, this.world.sunDir.x);
     this.scene.add(this.world.group);
 
     sim.riders.forEach((r, i) => {
@@ -113,9 +115,11 @@ export class View {
     }
 
     if (quality.bloom) {
-      this.composer = new EffectComposer(this.renderer);
+      // Multisampled target keeps edges smooth with post-processing on.
+      const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.25, 0.45, 1.35));
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.4, 1.6));
       this.composer.addPass(new ShaderPass(VignetteShader));
       this.composer.addPass(new OutputPass());
     }

@@ -3,16 +3,16 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
 import { ROAD_HALF_WIDTH, SHOULDER, Track } from '../sim/track';
 import { Rng } from '../sim/sim';
-import type { Assets } from './assets';
-import { checkerTexture, bannerTexture, billboardTexture, asphaltTexture, rockTexture, cloudTexture, leafTexture } from './textures';
+import type { Assets, PbrSet } from './assets';
+import { checkerTexture, bannerTexture, billboardTexture, asphaltTexture, cloudTexture, leafTexture, needleTexture, foliageTexture, grassTuftTexture } from './textures';
 
 // The coastal highway world: sunset sky, sea, hills rising to distant mountains,
 // palms and pines, guard rails, billboards and the start and finish gantries.
 
 const STEP = 2; // metres between road cross-sections
-export const SUN_ELEVATION = 9; // degrees: golden hour
-export const SUN_AZIMUTH = 200;
-export const FOG_COLOR = 0xd9b8a0;
+export const SUN_ELEVATION = 30; // degrees: mid-morning
+export const SUN_AZIMUTH = 125; // over the sea, lighting the hills
+export const FOG_COLOR = 0xc8d4de;
 const E = ROAD_HALF_WIDTH + SHOULDER;
 
 function hash(x: number, y: number) {
@@ -119,7 +119,11 @@ export interface World {
   update(dt: number, camera: THREE.Camera): void;
 }
 
+/** Smooth foliage edges via MSAA; phones render without MSAA, so they use plain alpha test. */
+let A2C = false;
+
 export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: Assets, opts: { shadows: boolean; mobile: boolean }): World {
+  A2C = !opts.mobile;
   const group = new THREE.Group();
   const rng = new Rng(42);
   const aniso = renderer.capabilities.getMaxAnisotropy();
@@ -130,27 +134,23 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     const sky = new Sky();
     sky.scale.setScalar(4500);
     const u = sky.material.uniforms;
-    u.turbidity!.value = 3.2;
-    u.rayleigh!.value = 1.6;
-    u.mieCoefficient!.value = 0.004;
+    u.turbidity!.value = 2;
+    u.rayleigh!.value = 1.1;
+    u.mieCoefficient!.value = 0.0025;
     u.mieDirectionalG!.value = 0.86;
     u.sunPosition!.value.copy(sunDir);
     return sky;
   };
   const sky = makeSky();
   group.add(sky);
-  // Environment lighting and reflections come from the same sky.
+  // Lighting and reflections come from a real outdoor HDR photo (low sun over grassland).
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  const envSky = makeSky();
-  envSky.scale.setScalar(100);
-  envScene.add(envSky);
-  const envMap = pmrem.fromScene(envScene, 0, 0.1, 200).texture;
+  const envMap = pmrem.fromEquirectangular(assets.envHdr).texture;
   pmrem.dispose();
 
   const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x6a5040, 0.6);
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffd2a6, 2.2);
+  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6);
   sun.position.copy(sunDir).multiplyScalar(120);
   if (opts.shadows) {
     sun.castShadow = true;
@@ -173,12 +173,12 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
       [-ROAD_HALF_WIDTH, 0],
       [ROAD_HALF_WIDTH, 0],
     ]),
-    new THREE.MeshStandardMaterial({ map: asphaltTexture(aniso), roughness: 0.82, metalness: 0.0, envMapIntensity: 0.6 }),
+    roadMaterial(asphaltTexture(aniso), assets.pbr.asphalt, aniso),
   );
   road.receiveShadow = true;
   group.add(road);
   // Gravel verges with a kerb lip
-  const gravel = new THREE.MeshStandardMaterial({ color: 0xbfa98a, roughness: 1, map: rockTexture(aniso, 0xc8b394) });
+  const gravel = pbrMaterial(assets.pbr.gravel, 7, aniso, { color: 0xd8ccbb });
   for (const side of [-1, 1]) {
     const xs: [number, number][] =
       side < 0
@@ -203,8 +203,8 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   grassTex.anisotropy = aniso;
   grassTex.colorSpace = THREE.SRGBColorSpace;
   const tint = new THREE.Color();
-  const lush = new THREE.Color(0x9cc06a);
-  const dry = new THREE.Color(0xd8c07a);
+  const lush = new THREE.Color(0xa9d27c);
+  const dry = new THREE.Color(0xd9cf8e);
   const rockC = new THREE.Color(0xa89482);
   const snow = new THREE.Color(0xf2efe8);
   const right: [number, number][] = [E, E + 2, E + 5, E + 10, E + 18, E + 30, E + 48, E + 75, E + 110, E + 160, E + 240, E + 360, E + 520, E + 760].map((x) => [x, 0]);
@@ -221,7 +221,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
         return tint;
       },
     }),
-    new THREE.MeshStandardMaterial({ map: grassTex, vertexColors: true, roughness: 1, envMapIntensity: 0.4 }),
+    pbrMaterial(assets.pbr.grass, 4.5, aniso, { vertexColors: true, envMapIntensity: 0.5 }),
   );
   hills.receiveShadow = true;
   group.add(hills);
@@ -233,7 +233,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
       step: 4,
       color: (s, x, h) => (h > -1.5 ? tint.copy(lush).lerp(dry, fbm(s / 30, x / 10) * 0.6) : tint.copy(rockC).multiplyScalar(0.8 + 0.4 * fbm(s / 20, h / 8))),
     }),
-    new THREE.MeshStandardMaterial({ map: rockTexture(aniso, 0xffffff), vertexColors: true, roughness: 0.95, envMapIntensity: 0.4 }),
+    pbrMaterial(assets.pbr.rock, 3.5, aniso, { vertexColors: true, envMapIntensity: 0.5 }),
   );
   cliff.receiveShadow = true;
   group.add(cliff);
@@ -276,7 +276,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   group.add(water);
 
   // Guard rail along the cliff: a W-beam on posts
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd4, metalness: 0.85, roughness: 0.35, side: THREE.DoubleSide });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xaeb3ba, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.55, side: THREE.DoubleSide });
   const rail = new THREE.Mesh(
     strip(track, [
       [-E - 0.3, 0.48],
@@ -328,7 +328,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
 
   // Vegetation and rocks
   const detail = opts.mobile ? 0.55 : 1;
-  scatterVegetation(group, track, rng, detail, opts.shadows);
+  scatterVegetation(group, track, rng, detail, opts.shadows, pbrMaterial(assets.pbr.rock, 1, aniso, {}));
 
   // Billboards on the hillside
   const boardTex = [billboardTexture(0), billboardTexture(1), billboardTexture(2)];
@@ -394,11 +394,11 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   const clouds = new THREE.Group();
   const cloudTex = cloudTexture();
   for (let i = 0; i < 16; i++) {
-    const mat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xffe0cc, transparent: true, opacity: 0.75, fog: false, depthWrite: false });
+    const mat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xffffff, transparent: true, opacity: 0.6, fog: false, depthWrite: false });
     const sp = new THREE.Sprite(mat);
     const a = rng.range(0, Math.PI * 2);
     const d = rng.range(2200, 3400);
-    sp.position.set(Math.cos(a) * d, rng.range(250, 650), Math.sin(a) * d);
+    sp.position.set(Math.cos(a) * d, rng.range(550, 1100), Math.sin(a) * d);
     const w = rng.range(900, 1800);
     sp.scale.set(w, w * rng.range(0.25, 0.4), 1);
     clouds.add(sp);
@@ -415,7 +415,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   return { group, sky, sun, sunDir, water, clouds, envMap, update };
 }
 
-function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: number, shadows: boolean) {
+function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: number, shadows: boolean, rockMat: THREE.MeshStandardMaterial) {
   const p = { x: 0, y: 0, z: 0 };
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -424,15 +424,39 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
   const v = new THREE.Vector3();
   const color = new THREE.Color();
 
-  // Pine: three stacked cones on a short trunk
-  const pineParts = [new THREE.CylinderGeometry(0.15, 0.22, 1.6, 7).translate(0, 0.8, 0)];
-  const tiers = [
-    [2.2, 3.2, 2.4],
-    [1.7, 2.8, 3.9],
-    [1.1, 2.4, 5.2],
-  ];
-  for (const [r, h, y] of tiers) pineParts.push(new THREE.ConeGeometry(r!, h!, 9).translate(0, y!, 0));
-  const pineGeo = mergeColored(pineParts, [0x6b4a32, 0x2f5d36, 0x356a3c, 0x3d7642]);
+  // Pine: trunk, a dark core, and drooping branch cards with a needle texture
+  const pineParts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.06, 0.24, 8.2, 7).translate(0, 4.1, 0), new THREE.ConeGeometry(1.15, 6.2, 8).translate(0, 4.6, 0)];
+  const pineCols = [0x5a4030, 0x1c3520];
+  for (let y = 1.5, tier = 0; y < 7.9; y += 0.42, tier++) {
+    const f = (y - 1.5) / 6.4;
+    const len = (1 - f) * 2.7 + 0.45;
+    const n = 7;
+    for (let k = 0; k < n; k++) {
+      const g = new THREE.PlaneGeometry(len, len * 0.5);
+      g.translate(len / 2, 0, 0);
+      g.rotateX(-Math.PI / 2 + (k % 2 ? 0.25 : -0.25)); // card roughly flat, alternately tilted
+      g.rotateZ(-0.32 - f * 0.1); // droop
+      g.rotateY((k / n) * Math.PI * 2 + tier * 0.9);
+      g.translate(0, y, 0);
+      pineParts.push(g);
+      pineCols.push(new THREE.Color().setHSL(0.3, 0.3, 0.62 + f * 0.25).getHex());
+    }
+  }
+  const pineGeo = mergeColored(pineParts, pineCols);
+  const needleTex = needleTexture();
+  // Bush: a dark core wrapped in leafy cards
+  const bushParts: THREE.BufferGeometry[] = [new THREE.IcosahedronGeometry(0.85, 1)];
+  const bushCols = [0x22331a];
+  const bv = new THREE.Vector3();
+  for (let k = 0; k < 16; k++) {
+    bv.set(Math.random() - 0.5, Math.random() * 0.8 - 0.1, Math.random() - 0.5).normalize();
+    const g = new THREE.PlaneGeometry(1.1, 1.1);
+    g.lookAt(bv);
+    g.translate(bv.x * 0.8, bv.y * 0.8, bv.z * 0.8);
+    bushParts.push(g);
+    bushCols.push(0xffffff);
+  }
+  const bushGeoCards = mergeColored(bushParts, bushCols);
   // Palm: curved trunk with drooping fronds
   const trunkCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.9, 4, 0), new THREE.Vector3(0.6, 8, 0));
   const trunk = new THREE.TubeGeometry(trunkCurve, 12, 0.2, 7, false);
@@ -454,18 +478,16 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
     fronds.push(g);
   }
   const frondGeoAll = mergeColored(fronds, fronds.map(() => 0xffffff));
-  const bushGeo = new THREE.IcosahedronGeometry(1, 2);
-  displace(bushGeo, 0.22, 3);
   const rockGeo = new THREE.IcosahedronGeometry(1, 1);
   displace(rockGeo, 0.3, 5);
   rockGeo.computeVertexNormals();
 
   const count = Math.floor((track.length / 7) * detail);
-  const pines = new THREE.InstancedMesh(pineGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), count);
+  const pines = new THREE.InstancedMesh(pineGeo, new THREE.MeshStandardMaterial({ map: needleTex, vertexColors: true, alphaTest: 0.4, alphaToCoverage: A2C, side: THREE.DoubleSide, roughness: 0.9 }), count);
   const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x8b6b4c, roughness: 0.95 }), count);
   const palms = new THREE.InstancedMesh(frondGeoAll, new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.8 }), count);
-  const bushes = new THREE.InstancedMesh(bushGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), count);
-  const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), count);
+  const bushes = new THREE.InstancedMesh(bushGeoCards, new THREE.MeshStandardMaterial({ map: foliageTexture(), vertexColors: true, alphaTest: 0.4, alphaToCoverage: A2C, side: THREE.DoubleSide, roughness: 0.9 }), count);
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, count);
   let np = 0;
   let nt = 0;
   let nb = 0;
@@ -503,7 +525,7 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
       sc.set(k * 1.3, k * 0.8, k * 1.1);
       m4.compose(v, q, sc);
       bushes.setMatrixAt(nb, m4);
-      bushes.setColorAt(nb++, color.setHSL(0.24 + rng.range(-0.04, 0.05), 0.45, rng.range(0.28, 0.4)));
+      bushes.setColorAt(nb++, color.setHSL(0.24 + rng.range(-0.04, 0.05), 0.3, rng.range(0.7, 1.0)));
     } else {
       const k = rng.range(0.4, onRight ? 2.8 : 1.0);
       e.set(rng.range(0, 6), rng.range(0, 6), rng.range(0, 6));
@@ -512,7 +534,7 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
       v.y += k * 0.2;
       m4.compose(v, q, sc);
       rocks.setMatrixAt(nr, m4);
-      rocks.setColorAt(nr++, color.setHSL(0.07, 0.15, rng.range(0.45, 0.62)));
+      rocks.setColorAt(nr++, color.setHSL(0.07, 0.1, rng.range(0.7, 0.95)));
     }
   }
   pines.count = np;
@@ -525,6 +547,36 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
     im.frustumCulled = false;
     group.add(im);
   }
+
+  // Grass tufts on the verges: two crossed cards each
+  const tuftGeo = mergeColored(
+    [new THREE.PlaneGeometry(1.3, 0.75).translate(0, 0.36, 0), new THREE.PlaneGeometry(1.3, 0.75).translate(0, 0.36, 0).rotateY(Math.PI / 2)],
+    [0xffffff, 0xffffff],
+  );
+  const tuftCount = Math.floor((track.length / 0.55) * detail);
+  const tufts = new THREE.InstancedMesh(
+    tuftGeo,
+    new THREE.MeshStandardMaterial({ map: grassTuftTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 }),
+    tuftCount,
+  );
+  let ng = 0;
+  for (let i = 0; i < tuftCount; i++) {
+    const s = rng.range(30, track.length - 10);
+    const right = rng.next() < 0.8;
+    const x = right ? E + 0.3 + Math.pow(rng.next(), 1.6) * 16 : -E - 0.2 - rng.next() * 2.5;
+    track.worldAt(s, x, p);
+    v.set(p.x, p.y + landHeight(s, x) - 0.05, p.z);
+    e.set(0, rng.range(0, 6.28), 0);
+    q.setFromEuler(e);
+    const k = rng.range(0.6, 1.3);
+    sc.set(k, k * rng.range(0.7, 1.3), k);
+    m4.compose(v, q, sc);
+    tufts.setMatrixAt(ng, m4);
+    tufts.setColorAt(ng++, color.setHSL(0.22 + rng.range(-0.03, 0.04), 0.3, rng.range(0.75, 1.1)));
+  }
+  tufts.count = ng;
+  tufts.frustumCulled = false;
+  group.add(tufts);
 }
 
 function displace(geo: THREE.BufferGeometry, amount: number, freq: number) {
@@ -567,4 +619,46 @@ function mergeColored(parts: THREE.BufferGeometry[], colors: number[]) {
   out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return out;
+}
+
+/** A material from a scanned texture set, tiled `repeat` times per 14 m world-UV unit. */
+function pbrMaterial(set: PbrSet, repeat: number, aniso: number, extra: THREE.MeshStandardMaterialParameters) {
+  const t = (src: THREE.Texture) => {
+    const c = src.clone();
+    c.repeat.set(repeat, repeat);
+    c.anisotropy = aniso;
+    c.needsUpdate = true;
+    return c;
+  };
+  return new THREE.MeshStandardMaterial({ map: t(set.map), normalMap: t(set.normal), roughnessMap: t(set.rough), roughness: 1, ...extra });
+}
+
+/**
+ * Road: the canvas carries lane paint, tyre wear and patches on neutral grey; the shader swaps
+ * that grey for the scanned asphalt photo, tiled finely, so the paint stays crisp.
+ */
+function roadMaterial(markings: THREE.Texture, set: PbrSet, aniso: number) {
+  const tile = (src: THREE.Texture) => {
+    const c = src.clone();
+    c.repeat.set(5.6, 4.8); // about 2.5 m per tile (road UV: 14 m across, 12 m per unit along)
+    c.anisotropy = aniso;
+    c.needsUpdate = true;
+    return c;
+  };
+  const detail = tile(set.map);
+  const m = new THREE.MeshStandardMaterial({ map: markings, normalMap: tile(set.normal), roughnessMap: tile(set.rough), roughness: 1, envMapIntensity: 0.6 });
+  m.normalScale.set(0.8, 0.8);
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.detailMap = { value: detail };
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 det = texture2D(detailMap, vNormalMapUv).rgb;
+        float paint = smoothstep(0.3, 0.45, max(diffuseColor.r, diffuseColor.g));
+        diffuseColor.rgb = mix(det * (diffuseColor.rgb / 0.2158) * 0.42, diffuseColor.rgb, paint);`,
+      );
+  };
+  return m;
 }
