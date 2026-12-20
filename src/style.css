@@ -229,3 +229,30 @@ body.nitro-on #nitro-arc { stroke: #bff0ff; filter: drop-shadow(0 0 6px #4aa8ff)
   .bank small { font-size: 9px; }
   .prize b { font-size: 22px; }
 }
+
+/* Bike shop */
+.shop-btn { margin-top: 6px; justify-self: end; font-family: var(--display); font-size: 13px; letter-spacing: 0.1em; padding: 8px 14px; background: linear-gradient(90deg, var(--hot), var(--amber)); color: #12080b; clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); cursor: pointer; }
+.shop-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.money { color: #b6ff5c; font-family: var(--display); font-weight: 400; }
+.parts { display: grid; gap: 6px; }
+.part { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 9px 12px; background: rgba(255, 255, 255, 0.06); border-left: 3px solid rgba(255, 255, 255, 0.15); }
+.part > div { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; }
+.part b { font-family: var(--display); font-weight: 400; font-size: 15px; letter-spacing: 0.04em; }
+.part small { grid-column: 1 / -1; font-size: 11.5px; color: var(--dim); margin-top: 2px; }
+.pips { display: inline-flex; gap: 3px; }
+.pips i { width: 14px; height: 6px; background: rgba(255, 255, 255, 0.16); transform: skewX(-20deg); }
+.pips i.on { background: linear-gradient(90deg, var(--amber), var(--hot)); }
+.buy { min-width: 86px; padding: 8px 10px; font-family: var(--display); font-size: 14px; letter-spacing: 0.04em; background: #b6ff5c; color: #10160a; clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); cursor: pointer; }
+.buy:disabled { background: rgba(255, 255, 255, 0.12); color: var(--dim); cursor: default; }
+.buy:not(:disabled):hover { filter: brightness(1.1); }
+.buy:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bike-card { position: relative; }
+.bike-card[data-tuned]:not([data-tuned=''])::after { content: attr(data-tuned); position: absolute; top: 8px; right: 10px; font: 700 11px/1 var(--ui); color: #b6ff5c; letter-spacing: 0.05em; }
+@media (max-height: 480px) {
+  .part { padding: 5px 10px; }
+  .part small { font-size: 10px; margin-top: 0; }
+  .part b { font-size: 13px; }
+  .buy { min-width: 72px; padding: 6px 8px; font-size: 12px; }
+  .shop-btn { font-size: 11px; padding: 6px 10px; margin-top: 3px; }
+  #shop h2 { font-size: 30px; }
+}

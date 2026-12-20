@@ -287,6 +287,25 @@ export class Audio {
     this.play('impact', heavy ? 0.5 : 0.3, heavy ? 0.85 : 1.2);
   }
 
+  /** Two bright chimes for a purchase in the shop. */
+  buy() {
+    if (!this.ctx || !this.master) return;
+    const t = this.ctx.currentTime;
+    [988, 1319].forEach((hz, i) => {
+      const o = this.ctx!.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = hz;
+      const g = this.ctx!.createGain();
+      const t0 = t + i * 0.09;
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
+      o.connect(g).connect(this.master!);
+      o.start(t0);
+      o.stop(t0 + 0.4);
+    });
+  }
+
   swing() {
     // Whoosh: a quick noise sweep.
     if (!this.ctx || !this.noise || !this.master) return;

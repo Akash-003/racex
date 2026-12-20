@@ -56,6 +56,33 @@ export const BIKES: Record<BikeKind, BikeSpec> = {
   tourer: { kind: 'tourer', label: 'Roadster', top: 70, accel: 0.88, brake: 0.9, steer: 0.85, armour: 0.6, mass: 1.7 },
 };
 
+export type UpgradeKind = 'engine' | 'turbo' | 'brakes' | 'armour';
+export type Upgrades = Record<UpgradeKind, number>;
+export const MAX_LEVEL = 3;
+export const UPGRADE_ORDER: UpgradeKind[] = ['engine', 'turbo', 'brakes', 'armour'];
+/** What each shop part does, and its price for levels 1 to 3. */
+export const UPGRADES: Record<UpgradeKind, { label: string; effect: string; costs: number[] }> = {
+  engine: { label: 'Engine', effect: '+4% top speed per level', costs: [1200, 2600, 4800] },
+  turbo: { label: 'Intake & exhaust', effect: '+9% acceleration and a bigger nitro tank', costs: [1000, 2200, 4000] },
+  brakes: { label: 'Brakes & tyres', effect: '+10% braking, +6% grip in bends', costs: [800, 1800, 3400] },
+  armour: { label: 'Armour', effect: '-13% crash and fight damage', costs: [700, 1600, 3000] },
+};
+export const NO_UPGRADES: Upgrades = { engine: 0, turbo: 0, brakes: 0, armour: 0 };
+
+/** A bike's stats with shop parts fitted. */
+export function tunedBike(spec: BikeSpec, up: Upgrades): BikeSpec {
+  if (!up.engine && !up.turbo && !up.brakes && !up.armour) return spec;
+  return {
+    ...spec,
+    top: spec.top * (1 + 0.04 * up.engine),
+    accel: spec.accel * (1 + 0.09 * up.turbo),
+    brake: spec.brake * (1 + 0.1 * up.brakes),
+    steer: spec.steer * (1 + 0.06 * up.brakes),
+    armour: spec.armour * (1 - 0.13 * up.armour),
+    nitroTank: 1 + 0.15 * up.turbo,
+  };
+}
+
 const RIVALS: { name: string; color: number; skill: number; aggression: number; weapon: Weapon; bike: BikeKind }[] = [
   { name: 'Vex', color: 0xff3b6b, skill: 0.97, aggression: 0.8, weapon: 'chain', bike: 'super' },
   { name: 'Juno', color: 0x36d6ff, skill: 0.97, aggression: 0.3, weapon: 'none', bike: 'naked' },
@@ -73,7 +100,11 @@ export class RaceSim {
   finishedCount = 0;
   over = false;
 
-  constructor(readonly track: Track, seed = 7, playerBike: BikeKind = 'super') {
+  constructor(readonly track: Track, seed = 7, playerBike: BikeKind = 'super', upgrades: Upgrades = NO_UPGRADES) {
+    // Rivals buy parts too, but lag behind you, so upgrades pay off and races stay close.
+    const total = UPGRADE_ORDER.reduce((n, k) => n + upgrades[k], 0);
+    const lv = Math.floor((total / 4) * 0.6);
+    const rivalUp: Upgrades = { engine: lv, turbo: lv, brakes: lv, armour: lv };
     this.rng = new Rng(seed);
     const grid = [
       { s: 34, x: 1.8 },
@@ -100,7 +131,7 @@ export class RaceSim {
         vx: 0,
         speed: 0,
         lean: 0,
-        bike: BIKES[r.bike],
+        bike: tunedBike(BIKES[r.bike], isPlayer ? upgrades : rivalUp),
         stamina: 100,
         damage: 0,
         nitro: 1,
@@ -272,7 +303,7 @@ export class RaceSim {
     // Speed
     if (!c.nitro && r.nitro > 0.15) r.nitroLock = false;
     r.nitroOn = c.nitro && !r.nitroLock && r.nitro > 0 && c.throttle > 0;
-    r.nitro = r.nitroOn ? Math.max(0, r.nitro - dt / 3) : Math.min(1, r.nitro + dt / 25);
+    r.nitro = r.nitroOn ? Math.max(0, r.nitro - dt / (3 * (r.bike.nitroTank ?? 1))) : Math.min(1, r.nitro + dt / 25);
     if (r.nitroOn && r.nitro <= 0) r.nitroLock = true;
     const top = (offroad ? OFFROAD_TOP : r.bike.top * r.skill) + (r.nitroOn ? NITRO_BONUS : 0);
     if (c.throttle > 0 && r.speed < top) {
@@ -345,7 +376,8 @@ export class RaceSim {
 
     const mult = r.weapon === 'club' ? 1.8 : r.weapon === 'chain' ? 1.5 : 1;
     const dmg = (kind === 'kick' ? 15 : 9) * mult;
-    target.stamina -= dmg;
+    // Armour bought in the shop softens blows as well as crashes.
+    target.stamina -= dmg * (target.bike.armour / BIKES[target.bike.kind].armour);
     // A kick shoves a light bike much further than a heavy one.
     if (kind === 'kick') target.vx += (side * 5 * r.bike.mass) / target.bike.mass;
     if (r.isPlayer) target.grudge = Math.min(1, target.grudge + 0.25);

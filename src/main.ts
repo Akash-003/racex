@@ -2,7 +2,7 @@ import { Audio } from './audio';
 import { Input } from './input/input';
 import { loadAssets } from './render/assets';
 import { View } from './render/view';
-import { BIKES, RaceSim, TOP_SPEED } from './sim/sim';
+import { BIKES, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, tunedBike, type Upgrades } from './sim/sim';
 import { TRACKS, type Track } from './sim/track';
 import type { BikeKind, SimEvent } from './sim/types';
 
@@ -39,6 +39,15 @@ let track = trackFor(trackIdx);
 const PRIZES = [1500, 1000, 700, 400, 250, 100];
 const PAY: Record<string, number> = { coast: 1, canyon: 1.3 };
 let cash = Math.max(0, Number(load('racex-cash')) || 0);
+/** Parts bought for each bike. */
+const garage: Record<BikeKind, Upgrades> = { super: { ...NO_UPGRADES }, naked: { ...NO_UPGRADES }, tourer: { ...NO_UPGRADES } };
+try {
+  const saved = JSON.parse(load('racex-upgrades') ?? '{}') as Partial<Record<BikeKind, Partial<Upgrades>>>;
+  for (const kind of Object.keys(garage) as BikeKind[])
+    for (const k of UPGRADE_ORDER) garage[kind][k] = Math.max(0, Math.min(MAX_LEVEL, Math.floor(Number(saved[kind]?.[k]) || 0)));
+} catch {
+  // Unreadable save: start with stock bikes.
+}
 let seed = 7;
 const BIKE_ORDER: BikeKind[] = ['super', 'naked', 'tourer'];
 let bikeChoice: BikeKind = 'super';
@@ -48,10 +57,10 @@ try {
 } catch {
   // Storage can be blocked in embedded pages; the default bike is fine.
 }
-let sim = new RaceSim(track, seed, bikeChoice);
+let sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice]);
 const audio = new Audio();
 
-type Mode = 'loading' | 'menu' | 'racing' | 'paused' | 'finishing' | 'finished';
+type Mode = 'loading' | 'menu' | 'shop' | 'racing' | 'paused' | 'finishing' | 'finished';
 let mode: Mode = 'loading';
 const STEP = 1 / 60;
 let acc = 0;
@@ -250,11 +259,12 @@ function setMode(m: Mode) {
   mode = m;
   show('loading', m === 'loading');
   show('start', m === 'menu');
+  show('shop', m === 'shop');
   show('pause', m === 'paused');
   show('finish', m === 'finished');
   show('hud', m === 'racing' || m === 'paused' || m === 'finishing');
   show('touch', input.isTouch && m === 'racing');
-  if (view) view.cameraMode = m === 'menu' ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
+  if (view) view.cameraMode = m === 'menu' || m === 'shop' ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
   if (m !== 'racing' && m !== 'finishing') audio.engine(0, 0, false, false);
 }
 
@@ -272,7 +282,7 @@ function showResults() {
   $('finish-sub').textContent = wrecked
     ? 'Your bike is too damaged to go on. No prize money.'
     : p.place <= 3
-      ? 'Podium finish! Save up for the bike shop, coming next.'
+      ? 'Podium finish! Spend it in the bike shop.'
       : 'Finish higher for a bigger prize.';
   $('prize-won').textContent = prize ? `+${money(prize)}` : '$0';
   $('prize-won').classList.toggle('none', !prize);
@@ -326,7 +336,7 @@ async function enterFullscreenLandscape() {
 
 function newRace() {
   seed += 1;
-  sim = new RaceSim(track, seed, bikeChoice);
+  sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice]);
   view.reset(sim);
   buildHud();
   finishDelay = 0;
@@ -374,6 +384,75 @@ function raceAgain() {
   setMode('racing');
 }
 
+// ---------- Bike shop ----------
+function saveGarage() {
+  save('racex-upgrades', JSON.stringify(garage));
+}
+function renderShop() {
+  const up = garage[bikeChoice];
+  $('shop-bike').textContent = BIKES[bikeChoice].label.toUpperCase();
+  $('shop-cash').textContent = money(cash);
+  const list = $('shop-list');
+  list.innerHTML = '';
+  for (const k of UPGRADE_ORDER) {
+    const info = UPGRADES[k];
+    const level = up[k];
+    const row = document.createElement('div');
+    row.className = 'part';
+    const text = document.createElement('div');
+    const name = document.createElement('b');
+    name.textContent = info.label;
+    const eff = document.createElement('small');
+    eff.textContent = info.effect;
+    const pips = document.createElement('span');
+    pips.className = 'pips';
+    for (let i = 0; i < MAX_LEVEL; i++) {
+      const pip = document.createElement('i');
+      if (i < level) pip.className = 'on';
+      pips.appendChild(pip);
+    }
+    text.append(name, pips, eff);
+    const buy = document.createElement('button');
+    buy.className = 'buy';
+    if (level >= MAX_LEVEL) {
+      buy.textContent = 'MAXED';
+      buy.disabled = true;
+    } else {
+      const price = info.costs[level]!;
+      buy.textContent = money(price);
+      buy.disabled = cash < price;
+      buy.title = cash < price ? 'Not enough money yet' : `Fit level ${level + 1}`;
+      buy.addEventListener('click', () => {
+        if (cash < price || garage[bikeChoice][k] !== level) return;
+        cash -= price;
+        garage[bikeChoice][k] = level + 1;
+        save('racex-cash', String(cash));
+        saveGarage();
+        showCash();
+        fillStats(cards[BIKE_ORDER.indexOf(bikeChoice)]!, bikeChoice);
+        renderShop();
+        audio.start();
+        audio.buy();
+      });
+    }
+    row.append(text, buy);
+    list.appendChild(row);
+  }
+}
+function openShop() {
+  if (mode === 'finished') newRace();
+  renderShop();
+  setMode('shop');
+}
+function closeShop() {
+  // Rebuild the grid so the next race uses the new parts.
+  newRace();
+  setMode('menu');
+}
+$('shop-btn').addEventListener('click', openShop);
+$('shop-btn2').addEventListener('click', openShop);
+$('shop-done').addEventListener('click', closeShop);
+
 // ---------- Track picker ----------
 function showTrack() {
   const info = TRACKS[trackIdx]!;
@@ -398,9 +477,9 @@ const BLURBS: Record<BikeKind, string> = {
   naked: 'Explodes off the line and darts through traffic. Lower top speed.',
   tourer: 'Slow to pick up, but heavy, hard to shove and built to survive crashes.',
 };
-const ref = { top: 74, accel: 1.3, steer: 1.25, armour: 0.6, mass: 1.7 };
+const ref = { top: 80, accel: 1.5, steer: 1.35, armour: 0.5, mass: 1.7 };
 function statsOf(kind: BikeKind): [string, number][] {
-  const b = BIKES[kind];
+  const b = tunedBike(BIKES[kind], garage[kind]);
   return [
     ['Speed', (b.top - 50) / (ref.top - 50)],
     ['Accel', b.accel / ref.accel],
@@ -419,6 +498,13 @@ const cards = BIKE_ORDER.map((kind) => {
   blurb.className = 'blurb';
   blurb.textContent = BLURBS[kind];
   card.append(h, blurb);
+  fillStats(card, kind);
+  card.addEventListener('click', () => chooseBike(kind));
+  $('garage').appendChild(card);
+  return card;
+});
+function fillStats(card: HTMLElement, kind: BikeKind) {
+  card.querySelectorAll('.stat').forEach((el) => el.remove());
   for (const [name, v] of statsOf(kind)) {
     const row = document.createElement('div');
     row.className = 'stat';
@@ -432,10 +518,9 @@ const cards = BIKE_ORDER.map((kind) => {
     row.append(label, bar);
     card.appendChild(row);
   }
-  card.addEventListener('click', () => chooseBike(kind));
-  $('garage').appendChild(card);
-  return card;
-});
+  const lv = UPGRADE_ORDER.reduce((n, k) => n + garage[kind][k], 0);
+  card.dataset.tuned = lv ? `+${lv}` : '';
+}
 function markChoice() {
   cards.forEach((c, i) => c.setAttribute('aria-checked', String(BIKE_ORDER[i] === bikeChoice)));
 }
@@ -488,6 +573,10 @@ document.querySelectorAll<HTMLElement>('#touch [data-action]').forEach((el) =>
 );
 
 addEventListener('keydown', (e) => {
+  if (mode === 'shop' && (e.code === 'Escape' || e.code === 'Enter')) {
+    closeShop();
+    return;
+  }
   if (e.code === 'Escape' || e.code === 'KeyP') {
     if (mode === 'racing') setMode('paused');
     else if (mode === 'paused') setMode('racing');

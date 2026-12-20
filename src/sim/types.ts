@@ -33,6 +33,7 @@ export interface BikeSpec {
   steer: number; // how quickly it changes line
   armour: number; // share of crash damage the bike takes
   mass: number; // how hard it is to shove in bumps and kicks
+  nitroTank?: number; // nitro lasts this many times longer (shop upgrade)
 }
 
 export interface Rider {

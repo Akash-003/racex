@@ -72,7 +72,7 @@
           <button id="trk-next" class="trk-arrow" aria-label="Next track">›</button>
         </div>
       </div>
-      <div class="bank"><small>BANK</small><b id="cash">$0</b></div>
+      <div class="bank"><small>BANK</small><b id="cash">$0</b><button id="shop-btn" class="shop-btn">BIKE SHOP ›</button></div>
       <p class="spin-hint">DRAG TO TURN THE BIKE</p>
       <div class="title-mid">
         <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
@@ -98,6 +98,16 @@
       </div>
     </div>
 
+    <div id="shop" class="screen side hidden">
+      <div class="panel">
+        <p class="kicker">BIKE SHOP</p>
+        <h2 id="shop-bike">SUPERBIKE</h2>
+        <p class="sub">Bank <b id="shop-cash" class="money">$0</b> · parts stay on this bike</p>
+        <div id="shop-list" class="parts"></div>
+        <button id="shop-done" class="btn primary">DONE</button>
+      </div>
+    </div>
+
     <div id="pause" class="screen side hidden">
       <div class="panel">
         <h2>PAUSED</h2>
@@ -118,7 +128,8 @@
         <div class="prize"><div><small>PRIZE</small><b id="prize-won">$0</b></div><div><small>BANK</small><b id="prize-bank">$0</b></div></div>
         <ol id="results"></ol>
         <button id="again-btn" class="btn primary">RACE AGAIN</button>
-        <button id="garage-btn" class="btn">CHANGE BIKE</button>
+        <button id="shop-btn2" class="btn">BIKE SHOP</button>
+        <button id="garage-btn" class="btn">CHANGE BIKE OR TRACK</button>
       </div>
     </div>
 
