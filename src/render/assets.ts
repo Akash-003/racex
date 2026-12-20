@@ -12,7 +12,21 @@ export interface Assets {
   envHdr: THREE.DataTexture;
   /** Photo-scanned surfaces (Poly Haven, CC0): colour, normal and roughness maps. */
   pbr: Record<PbrName, PbrSet>;
+  /** Photo-scanned plants and rocks (Poly Haven, CC0), slimmed for the browser. */
+  flora: Record<FloraName, GLTF>;
+  impostors: Record<string, Impostor>;
 }
+
+export const FLORA = ['fern_02', 'namaqualand_boulder_04', 'rock_moss_set_01'] as const;
+
+/** A tree, shrub or grass clump baked offline from a scanned model into two crossed views. */
+export interface Impostor {
+  w: number; // plane width, metres
+  h: number; // plane height, metres
+  cy: number; // plane centre height above the ground
+  views: [THREE.Texture, THREE.Texture]; // seen from the front and from the side
+}
+export type FloraName = (typeof FLORA)[number];
 
 export type PbrName = 'asphalt' | 'grass' | 'gravel' | 'rock';
 export interface PbrSet {
@@ -37,14 +51,31 @@ export async function loadAssets(onProgress: (share: number) => void): Promise<A
   const pbrP = Promise.all((Object.keys(PBR_FILES) as PbrName[]).map(async (k) => [k, await loadSet(PBR_FILES[k])] as const)).then(
     (e) => Object.fromEntries(e) as Record<PbrName, PbrSet>,
   );
-  const [rider, grass, waterNormals, envHdr, pbr] = await Promise.all([
+  const floraP = Promise.all(FLORA.map(async (n) => [n, await loadPacked(gltf, `${base}models/ph/${n}/`, n)] as const)).then(
+    (e) => Object.fromEntries(e) as Record<FloraName, GLTF>,
+  );
+  const impostorsP = fetch(`${base}textures/flora/impostors.json`)
+    .then((r) => r.json() as Promise<Record<string, { w: number; h: number; cy: number }>>)
+    .then(async (meta) => {
+      const entries = await Promise.all(
+        Object.entries(meta).map(async ([name, m]) => {
+          const views = (await Promise.all([0, 90].map((a) => tex.loadAsync(`${base}textures/flora/${name}-${a}.png`)))) as [THREE.Texture, THREE.Texture];
+          for (const t of views) t.colorSpace = THREE.SRGBColorSpace;
+          return [name, { ...m, views }] as const;
+        }),
+      );
+      return Object.fromEntries(entries) as Record<string, Impostor>;
+    });
+  const [rider, grass, waterNormals, envHdr, pbr, flora, impostors] = await Promise.all([
     loadRider(gltf, base + 'models/'),
     tex.loadAsync(base + 'textures/grass.jpg'),
     tex.loadAsync(base + 'textures/water-normals.jpg'),
     loadHdr(base + 'env/spruit-sunrise-1k.hdr.txt'),
     pbrP,
+    floraP,
+    impostorsP,
   ]);
-  return { rider, grass, waterNormals, envHdr, pbr };
+  return { rider, grass, waterNormals, envHdr, pbr, flora, impostors };
 }
 
 /**
@@ -53,12 +84,17 @@ export async function loadAssets(onProgress: (share: number) => void): Promise<A
  * Here they are packed back into a GLB in memory.
  */
 async function loadRider(loader: GLTFLoader, dir: string): Promise<GLTF> {
+  return loadPacked(loader, dir, 'rider');
+}
+
+/** Load a model shipped as <name>.json + <name>-buffer.txt (+ image files beside them). */
+export async function loadPacked(loader: GLTFLoader, dir: string, name: string): Promise<GLTF> {
   const get = async (name: string) => {
     const res = await fetch(dir + name);
     if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
     return res.text();
   };
-  const [json, b64] = await Promise.all([get('rider.json'), get('rider-buffer.txt')]);
+  const [json, b64] = await Promise.all([get(`${name}.json`), get(`${name}-buffer.txt`)]);
   const bin = fromBase64(b64);
   const pad = (n: number) => (n + 3) & ~3;
   const jsonBytes = new TextEncoder().encode(json);

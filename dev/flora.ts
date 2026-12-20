@@ -1,0 +1,31 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadPacked, FLORA } from '../src/render/assets';
+const canvas = document.getElementById('c') as HTMLCanvasElement;
+const r = new THREE.WebGLRenderer({ canvas, antialias: true });
+r.setSize(innerWidth, innerHeight, false);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9bbbcc);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 2));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(3, 5, 4); scene.add(sun);
+const cam = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
+const which = new URLSearchParams(location.search).get('m') ?? 'all';
+const loader = new GLTFLoader();
+let x = 0;
+for (const n of FLORA) {
+  if (which !== 'all' && which !== n) continue;
+  const g = await loadPacked(loader, `/assets/models/ph/${n}/`, n);
+  const box = new THREE.Box3().setFromObject(g.scene);
+  const size = box.getSize(new THREE.Vector3());
+  g.scene.position.x = x - box.min.x;
+  g.scene.position.z = -box.getCenter(new THREE.Vector3()).z;
+  scene.add(g.scene);
+  x += size.x + 0.5;
+}
+const box = new THREE.Box3().setFromObject(scene);
+const c = box.getCenter(new THREE.Vector3());
+const sz = box.getSize(new THREE.Vector3());
+cam.position.set(c.x, c.y + sz.y * 0.3, c.z + Math.max(sz.x, sz.y) * 1.3);
+cam.lookAt(c);
+r.render(scene, cam);
+(window as any).done = true;

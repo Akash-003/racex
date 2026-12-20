@@ -6,3 +6,4 @@ Impact and skid sounds: Kenney "Starter Kit Racing" (CC0). The engine sound is s
 Everything else (bikes, cars, scenery, textures, UI) is generated in code for RaceX.
 Environment lighting: "Spruit Sunrise" HDRI by Greg Zaal, Poly Haven (CC0), shipped as base64 text.
 Road, grass, gravel and rock surfaces: Poly Haven textures asphalt_02, leafy_grass, gravelly_sand, rock_face (CC0).
+3D plants and rocks: Poly Haven (polyhaven.com), CC0. fir_tree_01, island_tree_02 and grass_medium_02 are baked into photo cutouts (textures/flora); fern_02, namaqualand_boulder_04 and rock_moss_set_01 are simplified meshes (models/ph).

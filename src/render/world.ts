@@ -3,8 +3,9 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
 import { ROAD_HALF_WIDTH, SHOULDER, Track } from '../sim/track';
 import { Rng } from '../sim/sim';
-import type { Assets, PbrSet } from './assets';
-import { checkerTexture, bannerTexture, billboardTexture, asphaltTexture, cloudTexture, leafTexture, needleTexture, foliageTexture, grassTuftTexture } from './textures';
+import type { Assets, Impostor, PbrSet } from './assets';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { checkerTexture, bannerTexture, billboardTexture, asphaltTexture, cloudTexture } from './textures';
 
 // The coastal highway world: sunset sky, sea, hills rising to distant mountains,
 // palms and pines, guard rails, billboards and the start and finish gantries.
@@ -203,8 +204,8 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   grassTex.anisotropy = aniso;
   grassTex.colorSpace = THREE.SRGBColorSpace;
   const tint = new THREE.Color();
-  const lush = new THREE.Color(0xa9d27c);
-  const dry = new THREE.Color(0xd9cf8e);
+  const lush = new THREE.Color(0x86ad63);
+  const dry = new THREE.Color(0xb3b47a);
   const rockC = new THREE.Color(0xa89482);
   const snow = new THREE.Color(0xf2efe8);
   const right: [number, number][] = [E, E + 2, E + 5, E + 10, E + 18, E + 30, E + 48, E + 75, E + 110, E + 160, E + 240, E + 360, E + 520, E + 760].map((x) => [x, 0]);
@@ -328,7 +329,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
 
   // Vegetation and rocks
   const detail = opts.mobile ? 0.55 : 1;
-  scatterVegetation(group, track, rng, detail, opts.shadows, pbrMaterial(assets.pbr.rock, 1, aniso, {}));
+  scatterVegetation(group, track, rng, detail, opts.shadows, assets);
 
   // Billboards on the hillside
   const boardTex = [billboardTexture(0), billboardTexture(1), billboardTexture(2)];
@@ -415,7 +416,121 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   return { group, sky, sun, sunDir, water, clouds, envMap, update };
 }
 
-function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: number, shadows: boolean, rockMat: THREE.MeshStandardMaterial) {
+interface Part {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+}
+
+/** One variant of a scanned model, moved so its base sits at the origin. */
+function variant(gltf: GLTF, nodeName: string): Part[] {
+  gltf.scene.updateMatrixWorld(true);
+  const node = gltf.scene.getObjectByName(nodeName);
+  if (!node) throw new Error(`model part missing: ${nodeName}`);
+  const inv = new THREE.Matrix4().copy(node.parent!.matrixWorld).invert();
+  const parts: Part[] = [];
+  const box = new THREE.Box3();
+  node.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const geo = m.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+    geo.computeBoundingBox();
+    box.union(geo.boundingBox!);
+    const mat = (m.material as THREE.MeshStandardMaterial).clone();
+    if (mat.alphaTest > 0 || mat.transparent) {
+      mat.transparent = false;
+      mat.alphaTest = 0.45;
+      mat.alphaToCoverage = A2C;
+      mat.side = THREE.DoubleSide;
+    }
+    parts.push({ geo, mat });
+  });
+  const c = box.getCenter(new THREE.Vector3());
+  for (const p of parts) p.geo.translate(-c.x, -box.min.y, -c.z);
+  return parts;
+}
+
+/**
+ * Two crossed, two-sided quads showing a baked photo of the plant. Normals lean outward and up
+ * so the sun shades each side like a rounded crown instead of a flat card.
+ */
+function impostor(imp: Impostor, tint = 1, segs = 2, cutoff = 0.32): Part[] {
+  return imp.views.map((tex, i) => {
+    const pos: number[] = [];
+    const nor: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    for (let yi = 0; yi <= segs; yi++) {
+      for (let xi = 0; xi <= segs; xi++) {
+        const u = xi / segs;
+        const vv = yi / segs;
+        const a = (u - 0.5) * imp.w;
+        const y = imp.cy + (vv - 0.5) * imp.h;
+        // View 0 faces +z (image right = +x); view 90 faces +x (image right = -z).
+        const x = i === 0 ? a : 0;
+        const z = i === 0 ? 0 : -a;
+        pos.push(x, y, z);
+        const n = new THREE.Vector3(x, imp.w * 0.45, z).normalize();
+        nor.push(n.x, n.y, n.z);
+        uv.push(u, vv);
+      }
+    }
+    for (let yi = 0; yi < segs; yi++) {
+      for (let xi = 0; xi < segs; xi++) {
+        const a = yi * (segs + 1) + xi;
+        const b = a + 1;
+        const c = a + segs + 1;
+        const d = c + 1;
+        idx.push(a, b, d, a, d, c); // front
+        idx.push(a, d, b, a, c, d); // back
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: new THREE.Color(tint, tint, tint),
+      alphaTest: A2C ? cutoff : Math.max(cutoff, 0.3), // without MSAA a low cutoff shows dark fringes
+      alphaToCoverage: A2C,
+      roughness: 0.95,
+      metalness: 0,
+    });
+    return { geo, mat };
+  });
+}
+
+/** Collects placements for one variant, then becomes instanced meshes sharing them. */
+class Planting {
+  readonly matrices: THREE.Matrix4[] = [];
+  readonly colors: THREE.Color[] = [];
+  constructor(readonly parts: Part[]) {}
+  add(m: THREE.Matrix4, c: THREE.Color) {
+    this.matrices.push(m.clone());
+    this.colors.push(c.clone());
+  }
+  build(group: THREE.Group, shadows: boolean) {
+    if (!this.matrices.length) return;
+    for (const { geo, mat } of this.parts) {
+      const im = new THREE.InstancedMesh(geo, mat, this.matrices.length);
+      this.matrices.forEach((m, i) => {
+        im.setMatrixAt(i, m);
+        im.setColorAt(i, this.colors[i]!);
+      });
+      im.castShadow = shadows;
+      im.receiveShadow = false;
+      im.computeBoundingSphere();
+      group.add(im);
+    }
+  }
+}
+
+/**
+ * Photo-scanned pines, broadleaf trees, shrubs, ferns, grass and boulders (Poly Haven, CC0)
+ * scattered along the hill side, with a few on the sea side of the road.
+ */
+function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: number, shadows: boolean, assets: Assets) {
   const p = { x: 0, y: 0, z: 0 };
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -423,205 +538,74 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
   const sc = new THREE.Vector3();
   const v = new THREE.Vector3();
   const color = new THREE.Color();
+  const { flora, impostors } = assets;
+  const meshes = (gltf: GLTF, names: string[]) => names.map((n) => new Planting(variant(gltf, n)));
+  const baked = (names: string[], tint = 1, segs = 2, cutoff = 0.32) => names.map((n) => new Planting(impostor(impostors[n]!, tint, segs, cutoff)));
+  const firs = baked(['fir_tree_01_a_LOD0', 'fir_tree_01_b_LOD0', 'fir_tree_01_c_LOD0'], 0.82);
+  const trees = baked(['island_tree_02_LOD0'], 0.85);
+  const grass = baked(['grasspatch'], 1.05, 1, 0.12);
+  const ferns = meshes(flora.fern_02, ['fern_02_a', 'fern_02_b', 'fern_02_c', 'fern_02_d']);
+  const rocks = [
+    ...meshes(flora.namaqualand_boulder_04, ['boulder_04']),
+    ...meshes(flora.rock_moss_set_01, ['rock_moss_set_01_rock01', 'rock_moss_set_01_rock02', 'rock_moss_set_01_rock03', 'rock_moss_set_01_rock04', 'rock_moss_set_01_rock05', 'rock_moss_set_01_rock06']),
+  ];
+  const place = (set: Planting[], k: number, stretch = 1, tilt = 0) => {
+    e.set(rng.range(-tilt, tilt), rng.range(0, 6.28), rng.range(-tilt, tilt));
+    q.setFromEuler(e);
+    sc.set(k, k * stretch, k);
+    m4.compose(v, q, sc);
+    rng.pick(set).add(m4, color);
+  };
 
-  // Pine: trunk, a dark core, and drooping branch cards with a needle texture
-  const pineParts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(0.06, 0.24, 8.2, 7).translate(0, 4.1, 0), new THREE.ConeGeometry(1.15, 6.2, 8).translate(0, 4.6, 0)];
-  const pineCols = [0x5a4030, 0x1c3520];
-  for (let y = 1.5, tier = 0; y < 7.9; y += 0.42, tier++) {
-    const f = (y - 1.5) / 6.4;
-    const len = (1 - f) * 2.7 + 0.45;
-    const n = 7;
-    for (let k = 0; k < n; k++) {
-      const g = new THREE.PlaneGeometry(len, len * 0.5);
-      g.translate(len / 2, 0, 0);
-      g.rotateX(-Math.PI / 2 + (k % 2 ? 0.25 : -0.25)); // card roughly flat, alternately tilted
-      g.rotateZ(-0.32 - f * 0.1); // droop
-      g.rotateY((k / n) * Math.PI * 2 + tier * 0.9);
-      g.translate(0, y, 0);
-      pineParts.push(g);
-      pineCols.push(new THREE.Color().setHSL(0.3, 0.3, 0.62 + f * 0.25).getHex());
-    }
-  }
-  const pineGeo = mergeColored(pineParts, pineCols);
-  const needleTex = needleTexture();
-  // Bush: a dark core wrapped in leafy cards
-  const bushParts: THREE.BufferGeometry[] = [new THREE.IcosahedronGeometry(0.85, 1)];
-  const bushCols = [0x22331a];
-  const bv = new THREE.Vector3();
-  for (let k = 0; k < 16; k++) {
-    bv.set(Math.random() - 0.5, Math.random() * 0.8 - 0.1, Math.random() - 0.5).normalize();
-    const g = new THREE.PlaneGeometry(1.1, 1.1);
-    g.lookAt(bv);
-    g.translate(bv.x * 0.8, bv.y * 0.8, bv.z * 0.8);
-    bushParts.push(g);
-    bushCols.push(0xffffff);
-  }
-  const bushGeoCards = mergeColored(bushParts, bushCols);
-  // Palm: curved trunk with drooping fronds
-  const trunkCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.9, 4, 0), new THREE.Vector3(0.6, 8, 0));
-  const trunk = new THREE.TubeGeometry(trunkCurve, 12, 0.2, 7, false);
-  const leafTex = leafTexture();
-  const frondGeo = new THREE.PlaneGeometry(1.1, 4.2, 1, 8);
-  {
-    const pos = frondGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i) + 2.1; // 0..4.2 along the leaf
-      pos.setXYZ(i, pos.getX(i), -0.08 * y * y + 0.4 * y, y * 0.92);
-    }
-    frondGeo.computeVertexNormals();
-  }
-  const fronds: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 9; i++) {
-    const g = frondGeo.clone();
-    g.rotateY((i / 9) * Math.PI * 2 + (i % 2) * 0.2);
-    g.translate(0.6, 7.9, 0);
-    fronds.push(g);
-  }
-  const frondGeoAll = mergeColored(fronds, fronds.map(() => 0xffffff));
-  const rockGeo = new THREE.IcosahedronGeometry(1, 1);
-  displace(rockGeo, 0.3, 5);
-  rockGeo.computeVertexNormals();
-
-  const count = Math.floor((track.length / 7) * detail);
-  const pines = new THREE.InstancedMesh(pineGeo, new THREE.MeshStandardMaterial({ map: needleTex, vertexColors: true, alphaTest: 0.4, alphaToCoverage: A2C, side: THREE.DoubleSide, roughness: 0.9 }), count);
-  const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x8b6b4c, roughness: 0.95 }), count);
-  const palms = new THREE.InstancedMesh(frondGeoAll, new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.8 }), count);
-  const bushes = new THREE.InstancedMesh(bushGeoCards, new THREE.MeshStandardMaterial({ map: foliageTexture(), vertexColors: true, alphaTest: 0.4, alphaToCoverage: A2C, side: THREE.DoubleSide, roughness: 0.9 }), count);
-  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, count);
-  let np = 0;
-  let nt = 0;
-  let nb = 0;
-  let nr = 0;
+  // Forest on the hill: dense firs set back from the road, broadleaf trees and shrubs nearer.
+  const count = Math.floor((track.length / 4) * detail);
   for (let i = 0; i < count; i++) {
     const s = rng.range(60, track.length - 20);
-    const onRight = rng.next() < 0.82;
-    const x = onRight ? E + 2.5 + Math.pow(rng.next(), 1.8) * 120 : -E - 1.5 - rng.next() * 3.5;
+    const onRight = rng.next() < 0.88;
+    const x = onRight ? E + 3 + Math.pow(rng.next(), 1.5) * 120 : -E - 1.5 - rng.next() * 3.5;
     const h = landHeight(s, x);
-    if (h > 90) continue;
+    if (h > 95) continue;
     track.worldAt(s, x, p);
     v.set(p.x, p.y + h - 0.1, p.z);
     const kind = rng.next();
-    const nearRoad = x > 0 && x < E + 25;
-    if (onRight && kind < (nearRoad ? 0.45 : 0.2)) {
-      e.set(0, rng.range(0, 6.28), 0);
-      q.setFromEuler(e);
-      sc.setScalar(rng.range(0.85, 1.25));
-      m4.compose(v, q, sc);
-      trunks.setMatrixAt(nt, m4);
-      palms.setMatrixAt(nt, m4);
-      nt++;
-    } else if (onRight && kind < 0.75) {
-      const k = rng.range(0.8, 1.7);
-      e.set(0, rng.range(0, 6.28), 0);
-      q.setFromEuler(e);
-      sc.set(k, k * rng.range(0.9, 1.35), k);
-      m4.compose(v, q, sc);
-      pines.setMatrixAt(np, m4);
-      pines.setColorAt(np++, color.setHSL(0.3 + rng.range(-0.04, 0.05), 0.35, rng.range(0.75, 1.05)));
-    } else if (kind < 0.88) {
-      const k = rng.range(0.5, 1.3);
-      e.set(0, rng.range(0, 6.28), 0);
-      q.setFromEuler(e);
-      sc.set(k * 1.3, k * 0.8, k * 1.1);
-      m4.compose(v, q, sc);
-      bushes.setMatrixAt(nb, m4);
-      bushes.setColorAt(nb++, color.setHSL(0.24 + rng.range(-0.04, 0.05), 0.3, rng.range(0.7, 1.0)));
-    } else {
-      const k = rng.range(0.4, onRight ? 2.8 : 1.0);
-      e.set(rng.range(0, 6), rng.range(0, 6), rng.range(0, 6));
-      q.setFromEuler(e);
-      sc.set(k * rng.range(1, 1.6), k * 0.7, k);
-      v.y += k * 0.2;
-      m4.compose(v, q, sc);
-      rocks.setMatrixAt(nr, m4);
-      rocks.setColorAt(nr++, color.setHSL(0.07, 0.1, rng.range(0.7, 0.95)));
+    const nearRoad = x > 0 && x < E + 14;
+    color.setHSL(0.25, 0.15, rng.range(0.82, 1.05));
+    if (onRight && kind < 0.3) place(trees, rng.range(1.5, 2.3), rng.range(0.9, 1.2));
+    else if (onRight && !nearRoad && kind < 0.45) place(trees, rng.range(1.5, 2.3), rng.range(0.9, 1.2));
+    else if (kind < 0.8) place(trees, rng.range(0.55, 0.9), rng.range(0.7, 1));
+    else if (kind < 0.88 && nearRoad) place(ferns, rng.range(1.2, 2.2));
+    else {
+      v.y -= 0.15;
+      color.setHSL(0, 0, rng.range(0.8, 1));
+      place(rocks, rng.range(0.25, onRight ? 1.4 : 0.6), rng.range(0.7, 1.1), 0.4);
     }
   }
-  pines.count = np;
-  trunks.count = palms.count = nt;
-  bushes.count = nb;
-  rocks.count = nr;
-  for (const im of [pines, trunks, palms, bushes, rocks]) {
-    im.castShadow = shadows;
-    im.receiveShadow = false;
-    im.frustumCulled = false;
-    group.add(im);
+  // A fir forest covering the hill, thickest a little way up the slope.
+  const firCount = Math.floor((track.length / 0.6) * detail);
+  for (let i = 0; i < firCount; i++) {
+    const s = rng.range(40, track.length);
+    const x = E + 7 + Math.pow(rng.next(), 1.15) * 230;
+    const h = landHeight(s, x);
+    if (h > 120) continue;
+    track.worldAt(s, x, p);
+    v.set(p.x, p.y + h - 0.2, p.z);
+    color.setHSL(0.25, 0.15, rng.range(0.75, 1.05));
+    place(firs, rng.range(0.7, 1.3), rng.range(0.9, 1.2));
   }
-
-  // Grass tufts on the verges: two crossed cards each
-  const tuftGeo = mergeColored(
-    [new THREE.PlaneGeometry(1.3, 0.75).translate(0, 0.36, 0), new THREE.PlaneGeometry(1.3, 0.75).translate(0, 0.36, 0).rotateY(Math.PI / 2)],
-    [0xffffff, 0xffffff],
-  );
-  const tuftCount = Math.floor((track.length / 0.55) * detail);
-  const tufts = new THREE.InstancedMesh(
-    tuftGeo,
-    new THREE.MeshStandardMaterial({ map: grassTuftTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 }),
-    tuftCount,
-  );
-  let ng = 0;
-  for (let i = 0; i < tuftCount; i++) {
+  // Tall grass clumps on the verges and lower slope
+  const grassCount = Math.floor((track.length / 1.1) * detail);
+  for (let i = 0; i < grassCount; i++) {
     const s = rng.range(30, track.length - 10);
     const right = rng.next() < 0.8;
-    const x = right ? E + 0.3 + Math.pow(rng.next(), 1.6) * 16 : -E - 0.2 - rng.next() * 2.5;
+    const x = right ? E + 0.6 + Math.pow(rng.next(), 1.3) * 30 : -E - 0.6 - rng.next() * 2;
     track.worldAt(s, x, p);
-    v.set(p.x, p.y + landHeight(s, x) - 0.05, p.z);
-    e.set(0, rng.range(0, 6.28), 0);
-    q.setFromEuler(e);
-    const k = rng.range(0.6, 1.3);
-    sc.set(k, k * rng.range(0.7, 1.3), k);
-    m4.compose(v, q, sc);
-    tufts.setMatrixAt(ng, m4);
-    tufts.setColorAt(ng++, color.setHSL(0.22 + rng.range(-0.03, 0.04), 0.3, rng.range(0.75, 1.1)));
+    v.set(p.x, p.y + landHeight(s, x) - 0.03, p.z);
+    color.setHSL(0.2, 0.2, rng.range(0.8, 1.1));
+    place(grass, rng.range(1.4, 2.2), rng.range(0.55, 0.8));
   }
-  tufts.count = ng;
-  tufts.frustumCulled = false;
-  group.add(tufts);
+  for (const set of [firs, trees, ferns, rocks, grass]) for (const pl of set) pl.build(group, shadows);
 }
 
-function displace(geo: THREE.BufferGeometry, amount: number, freq: number) {
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
-  const v = new THREE.Vector3();
-  // Merge-safe displacement: same position → same offset.
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const n = noise(v.x * freq + 10, v.y * freq + v.z * freq * 0.7);
-    v.multiplyScalar(1 + (n - 0.5) * amount * 2);
-    pos.setXYZ(i, v.x, v.y, v.z);
-  }
-  geo.computeVertexNormals();
-}
-
-/** Merge geometries into one, giving each part a flat vertex colour. */
-function mergeColored(parts: THREE.BufferGeometry[], colors: number[]) {
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const uv: number[] = [];
-  const col: number[] = [];
-  const c = new THREE.Color();
-  parts.forEach((g0, i) => {
-    const g = g0.index ? g0.toNonIndexed() : g0;
-    if (!g.getAttribute('normal')) g.computeVertexNormals();
-    c.setHex(colors[i] ?? 0xffffff);
-    const P = g.getAttribute('position') as THREE.BufferAttribute;
-    const N = g.getAttribute('normal') as THREE.BufferAttribute;
-    const U = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
-    for (let k = 0; k < P.count; k++) {
-      pos.push(P.getX(k), P.getY(k), P.getZ(k));
-      nor.push(N.getX(k), N.getY(k), N.getZ(k));
-      uv.push(U ? U.getX(k) : 0, U ? U.getY(k) : 0);
-      col.push(c.r, c.g, c.b);
-    }
-  });
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return out;
-}
-
-/** A material from a scanned texture set, tiled `repeat` times per 14 m world-UV unit. */
 function pbrMaterial(set: PbrSet, repeat: number, aniso: number, extra: THREE.MeshStandardMaterialParameters) {
   const t = (src: THREE.Texture) => {
     const c = src.clone();
