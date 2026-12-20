@@ -256,3 +256,24 @@ body.nitro-on #nitro-arc { stroke: #bff0ff; filter: drop-shadow(0 0 6px #4aa8ff)
   .shop-btn { font-size: 11px; padding: 6px 10px; margin-top: 3px; }
   #shop h2 { font-size: 30px; }
 }
+
+/* Difficulty */
+.diff-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.diff { display: inline-flex; gap: 2px; }
+.diff button { padding: 5px 11px; font: 700 11px/1 var(--ui); letter-spacing: 0.14em; color: var(--dim); background: rgba(8, 9, 13, 0.6); cursor: pointer; }
+.diff button:hover { color: var(--ink); }
+.diff button[aria-checked='true'] { color: #12080b; background: linear-gradient(90deg, var(--hot), var(--amber)); }
+.diff button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.diff-row small { font-size: 11px; color: var(--dim); letter-spacing: 0.04em; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); max-width: 260px; }
+@media (max-height: 480px) {
+  .diff-row { margin-top: 3px; }
+  .diff button { padding: 4px 8px; font-size: 9.5px; }
+  .diff-row small { display: none; }
+}
+
+/* Police chase */
+#progress-track .dot.cop { background: #2a6bff !important; z-index: 3; animation: copdot 0.33s steps(1) infinite; }
+@keyframes copdot { 50% { background: #ff2030; } }
+body.cop-chase::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 4; box-shadow: inset 70px 0 60px -60px rgba(255, 32, 48, 0.55), inset -70px 0 60px -60px rgba(42, 107, 255, 0.55); animation: copglow 0.66s steps(1) infinite; }
+@keyframes copglow { 50% { box-shadow: inset 70px 0 60px -60px rgba(42, 107, 255, 0.55), inset -70px 0 60px -60px rgba(255, 32, 48, 0.55); } }
+@media (prefers-reduced-motion: reduce) { body.cop-chase::before, #progress-track .dot.cop { animation: none; } }

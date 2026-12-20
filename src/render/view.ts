@@ -9,7 +9,7 @@ import { TOP_SPEED } from '../sim/sim';
 import type { Rider } from '../sim/types';
 import type { Assets } from './assets';
 import { buildSportBike, spinWheel, type SportBike, type BikeStyle } from './bike';
-import { buildModelBike, type ModelName } from './modelBike';
+import { buildModelBike, glowTexture, type ModelName } from './modelBike';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 /** Which real model each bike class rides. */
@@ -233,6 +233,26 @@ export class View {
     return { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight, dist };
   }
 
+  /** Red and blue lights on the police bike, flashing in turn. */
+  private flashCopLights(bike: SportBike, t: number) {
+    let lights = bike.root.userData.copLights as THREE.Mesh[] | undefined;
+    if (!lights) {
+      lights = [0xff2030, 0x2a6bff].map((c, i) => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: c, toneMapped: false }));
+        m.position.set(i ? 0.14 : -0.14, 1.12, -0.75);
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({ color: c, map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+        glow.scale.setScalar(1.1);
+        m.add(glow);
+        bike.lean.add(m);
+        return m;
+      });
+      bike.root.userData.copLights = lights;
+    }
+    const phase = Math.floor(t * 6) % 4;
+    lights[0]!.visible = phase === 0 || phase === 1;
+    lights[1]!.visible = phase === 2 || phase === 3;
+  }
+
   private placeOnTrack(obj: THREE.Object3D, s: number, x: number, yaw = 0) {
     const track = this.sim.track;
     const p = track.worldAt(s, x, this.tmp);
@@ -433,7 +453,18 @@ export class View {
     this.alpha = alpha;
     const sim = this.sim;
     const ps = sim.player.s;
-    sim.riders.forEach((r, i) => this.updateRider(r, this.riders[i]!, dt, Math.abs(r.s - ps) < 160 || r.isPlayer));
+    sim.riders.forEach((r, i) => {
+      const v = this.riders[i]!;
+      if (r.isCop) {
+        // The police bike only exists on the road while it is chasing.
+        const on = (sim.copPhase === 'chasing' || sim.busted) && this.cameraMode !== 'attract';
+        v.bike.root.visible = on;
+        v.rig.root.visible = on;
+        if (!on) return;
+        this.flashCopLights(v.bike, sim.time);
+      }
+      this.updateRider(r, v, dt, Math.abs(r.s - ps) < 160 || r.isPlayer);
+    });
     sim.traffic.forEach((c, i) => {
       const m = this.cars[i]!;
       const visible = this.cameraMode !== 'attract' && c.s > -5000 && Math.abs(c.s - ps) < 1200;

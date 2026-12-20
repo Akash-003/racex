@@ -41,6 +41,8 @@ export interface Rider {
   name: string;
   color: number;
   isPlayer: boolean;
+  /** The police rider: not in the race, chases the player for part of it. */
+  isCop?: boolean;
   s: number;
   x: number;
   vx: number;
@@ -93,4 +95,7 @@ export type SimEvent =
   | { type: 'crash'; rider: number; cause: 'traffic' | 'edge' | 'knockdown' }
   | { type: 'weapon'; rider: number; weapon: Weapon }
   | { type: 'finish'; rider: number; place: number }
-  | { type: 'wrecked'; rider: number };
+  | { type: 'wrecked'; rider: number }
+  | { type: 'cop'; phase: 'chase' | 'lost' | 'busted' };
+
+export type Difficulty = 'easy' | 'normal' | 'hard';

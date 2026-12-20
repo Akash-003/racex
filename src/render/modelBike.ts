@@ -50,7 +50,7 @@ function wheelFrom(group: THREE.Object3D, lean: THREE.Group, axle: Axle | undefi
   return w;
 }
 
-function glowTexture() {
+export function glowTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;

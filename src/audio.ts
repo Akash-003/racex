@@ -287,6 +287,39 @@ export class Audio {
     this.play('impact', heavy ? 0.5 : 0.3, heavy ? 0.85 : 1.2);
   }
 
+  private sirenGain: GainNode | null = null;
+  private sirenOsc: OscillatorNode | null = null;
+
+  /** Police siren: a two-tone wail, louder the closer the bike. 0 turns it off. */
+  siren(level: number) {
+    if (!this.ctx || !this.master) return;
+    if (!this.sirenOsc) {
+      if (level <= 0) return;
+      const ctx = this.ctx;
+      const osc = ctx.createOscillator();
+      osc.type = 'square';
+      // An LFO swings the pitch between two notes.
+      const lfo = ctx.createOscillator();
+      lfo.type = 'square';
+      lfo.frequency.value = 1.6;
+      const depth = ctx.createGain();
+      depth.gain.value = 130;
+      osc.frequency.value = 780;
+      lfo.connect(depth).connect(osc.frequency);
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.value = 1800;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      osc.connect(tone).connect(g).connect(this.master);
+      osc.start();
+      lfo.start();
+      this.sirenOsc = osc;
+      this.sirenGain = g;
+    }
+    this.sirenGain!.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * 0.09, this.ctx.currentTime, 0.15);
+  }
+
   /** Two bright chimes for a purchase in the shop. */
   buy() {
     if (!this.ctx || !this.master) return;

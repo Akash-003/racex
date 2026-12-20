@@ -1,5 +1,5 @@
 import { LANES, ROAD_HALF_WIDTH, SHOULDER, Track } from './track';
-import type { BikeKind, BikeSpec, Controls, Rider, SimEvent, TrafficCar, Weapon } from './types';
+import type { BikeKind, BikeSpec, Controls, Difficulty, Rider, SimEvent, TrafficCar, Weapon } from './types';
 import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
 
@@ -83,6 +83,13 @@ export function tunedBike(spec: BikeSpec, up: Upgrades): BikeSpec {
   };
 }
 
+/** How each difficulty changes the race. */
+export const DIFFICULTY: Record<Difficulty, { label: string; blurb: string; pace: number; temper: number; traffic: number; copFrom: number; copSpeed: number; copChase: number; bustRange: number; copWeapon: Weapon; prize: number }> = {
+  easy: { label: 'Easy', blurb: 'Slower rivals, light traffic, lazy police', pace: -0.05, temper: 0.6, traffic: 18, copFrom: 0.6, copSpeed: 1.04, copChase: 25, bustRange: 15, copWeapon: 'none', prize: 0.6 },
+  normal: { label: 'Normal', blurb: 'A fair fight', pace: 0, temper: 1, traffic: 26, copFrom: 0.3, copSpeed: 1.1, copChase: 30, bustRange: 20, copWeapon: 'none', prize: 1 },
+  hard: { label: 'Hard', blurb: 'Fast, angry rivals, busy roads, quick police. Pays 1.6x', pace: 0.03, temper: 1.35, traffic: 34, copFrom: 0.18, copSpeed: 1.16, copChase: 45, bustRange: 28, copWeapon: 'club', prize: 1.6 },
+};
+
 const RIVALS: { name: string; color: number; skill: number; aggression: number; weapon: Weapon; bike: BikeKind }[] = [
   { name: 'Vex', color: 0xff3b6b, skill: 0.97, aggression: 0.8, weapon: 'chain', bike: 'super' },
   { name: 'Juno', color: 0x36d6ff, skill: 0.97, aggression: 0.3, weapon: 'none', bike: 'naked' },
@@ -99,8 +106,20 @@ export class RaceSim {
   time = -COUNTDOWN; // negative during the countdown
   finishedCount = 0;
   over = false;
+  /** Police: 'waiting' to join, 'chasing' you, or 'gone' once they give up or catch you. */
+  copPhase: 'waiting' | 'chasing' | 'gone' = 'waiting';
+  copAt = 0; // track distance where the chase starts
+  copTimer = 0;
+  busted = false;
 
-  constructor(readonly track: Track, seed = 7, playerBike: BikeKind = 'super', upgrades: Upgrades = NO_UPGRADES) {
+  constructor(
+    readonly track: Track,
+    seed = 7,
+    playerBike: BikeKind = 'super',
+    upgrades: Upgrades = NO_UPGRADES,
+    readonly difficulty: Difficulty = 'normal',
+  ) {
+    const diff = DIFFICULTY[difficulty];
     // Rivals buy parts too, but lag behind you, so upgrades pay off and races stay close.
     const total = UPGRADE_ORDER.reduce((n, k) => n + upgrades[k], 0);
     const lv = Math.floor((total / 4) * 0.6);
@@ -146,13 +165,71 @@ export class RaceSim {
         attackCooldown: 0,
         finishTime: 0,
         place: 0,
-        skill: r.skill,
-        aggression: r.aggression,
+        skill: isPlayer ? 1 : r.skill + diff.pace,
+        aggression: isPlayer ? 0 : Math.min(1, r.aggression * diff.temper),
         grudge: 0,
         targetX: g.x,
       });
     });
-    for (let i = 0; i < 26; i++) this.traffic.push(this.spawnCar(220 + i * 150));
+    // The police bike waits off the course until the chase begins.
+    const playerRider = this.riders[playerSlot]!;
+    const copBike = BIKES.super;
+    this.riders.push({
+      ...structuredClone(playerRider),
+      id: this.riders.length,
+      name: 'Police',
+      color: 0x2350c8,
+      isPlayer: false,
+      isCop: true,
+      s: -2000,
+      x: 3.5,
+      bike: { ...copBike, top: Math.max(copBike.top, playerRider.bike.top) * diff.copSpeed, armour: 0.5, mass: 1.4 },
+      weapon: diff.copWeapon,
+      skill: 1,
+      aggression: 1,
+      targetX: 3.5,
+    });
+    this.copAt = this.track.finishLine * (diff.copFrom + this.rng.next() * 0.25);
+    const cars = Math.round(diff.traffic * (this.track.finishLine / 7400));
+    for (let i = 0; i < cars; i++) this.traffic.push(this.spawnCar(220 + i * (this.track.finishLine / cars)));
+  }
+
+  get cop() {
+    return this.riders.find((r) => r.isCop)!;
+  }
+
+  private updateCop(dt: number) {
+    const cop = this.cop;
+    const p = this.player;
+    if (this.copPhase === 'waiting') {
+      if (p.state !== 'riding' || p.s < this.copAt || p.s > this.track.finishLine - 600) return;
+      // Sirens behind you: the cop rolls in from behind at your speed plus a bit.
+      this.copPhase = 'chasing';
+      this.copTimer = DIFFICULTY[this.difficulty].copChase;
+      Object.assign(cop, { s: p.s - 140, x: p.x > 0 ? 1.75 : -1.75, vx: 0, speed: p.speed + 6, state: 'riding', stamina: 100, damage: 0, invulnerable: 2, attack: null });
+      this.events.push({ type: 'cop', phase: 'chase' });
+      return;
+    }
+    if (this.copPhase !== 'chasing') return;
+    this.copTimer -= dt;
+    const gap = p.s - cop.s;
+    // You came off with the cop close behind: busted.
+    if (p.state === 'crashed' && Math.abs(gap) < DIFFICULTY[this.difficulty].bustRange && cop.state === 'riding') {
+      this.busted = true;
+      this.copPhase = 'gone';
+      p.state = 'wrecked';
+      p.speed = 0;
+      // The officer pulls up beside your fallen bike.
+      Object.assign(cop, { s: p.s + 6, x: Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, p.x + (p.x > 3 ? -2.2 : 2.2))), speed: 0, vx: 0, attack: null });
+      this.events.push({ type: 'cop', phase: 'busted' });
+      return;
+    }
+    if (this.copTimer <= 0 || gap > 450 || cop.state === 'wrecked' || p.state === 'finished' || cop.s > this.track.finishLine - 80) {
+      this.copPhase = 'gone';
+      cop.s = -2000;
+      cop.speed = 0;
+      if (p.state === 'riding') this.events.push({ type: 'cop', phase: 'lost' });
+    }
   }
 
   get player() {
@@ -165,7 +242,7 @@ export class RaceSim {
 
   /** Riders ordered by race position. */
   standings(): Rider[] {
-    return [...this.riders].sort((a, b) => {
+    return this.riders.filter((r) => !r.isCop).sort((a, b) => {
       if (a.place && b.place) return a.place - b.place;
       if (a.place) return -1;
       if (b.place) return 1;
@@ -269,8 +346,10 @@ export class RaceSim {
       }
     }
 
+    if (racing) this.updateCop(dt);
     for (const r of this.riders) {
       if (!racing) break;
+      if (r.isCop && this.copPhase !== 'chasing' && !this.busted) continue;
       const c = r.isPlayer ? playerControls : aiControls(this, r);
       this.stepRider(r, r.state === 'riding' ? c : NO_CONTROLS, dt);
     }
@@ -346,7 +425,7 @@ export class RaceSim {
     if ((c.punch || c.kick) && r.attackCooldown <= 0 && r.state === 'riding') this.attack(r, c.kick ? 'kick' : 'punch', c.steer);
 
     // Finish
-    if (r.state === 'riding' && r.s >= this.track.finishLine) {
+    if (r.state === 'riding' && !r.isCop && r.s >= this.track.finishLine) {
       r.state = 'finished';
       r.finishTime = this.time;
       r.place = ++this.finishedCount;
@@ -437,6 +516,7 @@ export class RaceSim {
         const a = rs[i]!;
         const b = rs[j]!;
         if (a.state !== 'riding' || b.state !== 'riding') continue;
+        if ((a.isCop || b.isCop) && this.copPhase !== 'chasing') continue;
         if (Math.abs(a.s - b.s) < 2 && Math.abs(a.x - b.x) < 0.9) {
           // The lighter machine gets moved more.
           const push = 0.9 - Math.abs(a.x - b.x);

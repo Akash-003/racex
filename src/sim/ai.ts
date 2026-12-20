@@ -43,7 +43,12 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   // 2. Fighters move in on the player when close; grudges make it more likely.
   const ds = player.s - r.s;
   const temper = Math.min(1, r.aggression + r.grudge);
-  const hunting = player.state === 'riding' && Math.abs(ds) < 25 && temper > 0.45 && current > 30;
+  const cop = !!r.isCop;
+  // Caught you: pull up beside your bike and stop.
+  if (cop && sim.busted) {
+    return { steer: 0, throttle: 0, brake: 1, nitro: false, punch: false, kick: false };
+  }
+  const hunting = player.state === 'riding' && (cop ? Math.abs(ds) < 70 : Math.abs(ds) < 25 && temper > 0.45 && current > 30);
   let aimX = r.targetX;
   if (hunting) {
     const side = r.x < player.x ? -1 : 1;
@@ -59,6 +64,7 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   let pace = r.skill;
   if (ds > 120) pace += 0.07; // player well ahead
   else if (ds < -200) pace -= 0.08; // rival well ahead
+  if (cop) pace = ds > 10 ? 1 : 0.95; // the police ride flat out until they reach you
   if (hunting && Math.abs(ds) < 6) pace = player.speed / r.bike.top + Math.sign(ds) * 0.03;
   const target = r.bike.top * pace;
   const throttle = r.speed < target ? 1 : 0;
@@ -72,7 +78,7 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
     for (const o of sim.riders) {
       if (o === r || o.state !== 'riding') continue;
       if (Math.abs(o.s - r.s) < 2.2 && Math.abs(o.x - r.x) < (r.weapon === 'none' ? 1.9 : 2.6)) {
-        const want = o.isPlayer ? temper * 0.014 : temper * 0.003;
+        const want = cop ? (o.isPlayer ? 0.012 : 0) : o.isPlayer ? temper * 0.014 : temper * 0.003;
         if (sim.rng.next() < want) {
           if (sim.rng.next() < 0.35) kick = true;
           else punch = true;
@@ -81,5 +87,5 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
     }
   }
 
-  return { steer, throttle, brake, nitro: ds > 60 && r.nitro > 0.5, punch, kick };
+  return { steer, throttle, brake, nitro: (cop ? ds > 25 : ds > 60) && r.nitro > 0.5, punch, kick };
 }

@@ -2,9 +2,9 @@ import { Audio } from './audio';
 import { Input } from './input/input';
 import { loadAssets } from './render/assets';
 import { View } from './render/view';
-import { BIKES, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, tunedBike, type Upgrades } from './sim/sim';
+import { BIKES, DIFFICULTY, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, tunedBike, type Upgrades } from './sim/sim';
 import { TRACKS, type Track } from './sim/track';
-import type { BikeKind, SimEvent } from './sim/types';
+import type { BikeKind, Difficulty, SimEvent } from './sim/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -39,6 +39,10 @@ let track = trackFor(trackIdx);
 const PRIZES = [1500, 1000, 700, 400, 250, 100];
 const PAY: Record<string, number> = { coast: 1, canyon: 1.3 };
 let cash = Math.max(0, Number(load('racex-cash')) || 0);
+const DIFF_ORDER: Difficulty[] = ['easy', 'normal', 'hard'];
+let difficulty: Difficulty = (DIFF_ORDER as string[]).includes(load('racex-diff') ?? '') ? (load('racex-diff') as Difficulty) : 'normal';
+/** Money taken when the police catch you. */
+let lastFine = 0;
 /** Parts bought for each bike. */
 const garage: Record<BikeKind, Upgrades> = { super: { ...NO_UPGRADES }, naked: { ...NO_UPGRADES }, tourer: { ...NO_UPGRADES } };
 try {
@@ -57,7 +61,7 @@ try {
 } catch {
   // Storage can be blocked in embedded pages; the default bike is fine.
 }
-let sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice]);
+let sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty);
 const audio = new Audio();
 
 type Mode = 'loading' | 'menu' | 'shop' | 'racing' | 'paused' | 'finishing' | 'finished';
@@ -95,7 +99,7 @@ function buildHud() {
   hud.track.innerHTML = '';
   dots = sim.riders.map((r) => {
     const d = document.createElement('div');
-    d.className = 'dot' + (r.isPlayer ? ' me' : '');
+    d.className = 'dot' + (r.isPlayer ? ' me' : r.isCop ? ' cop' : '');
     d.style.background = hex(r.color);
     hud.track.appendChild(d);
     return d;
@@ -149,8 +153,14 @@ function updateHud(dt: number) {
   hud.damage.style.width = `${100 - p.damage}%`;
   hud.weapon.textContent = p.weapon === 'none' ? '' : `ARMED: ${p.weapon.toUpperCase()}`;
   sim.riders.forEach((r, i) => {
-    dots[i]!.style.left = `${Math.min(1, r.s / track.finishLine) * 100}%`;
+    dots[i]!.style.left = `${Math.max(0, Math.min(1, r.s / track.finishLine)) * 100}%`;
   });
+  // The police: a flashing dot on the progress bar and a siren that grows as they close in.
+  const chasing = sim.copPhase === 'chasing';
+  const cop = sim.cop;
+  dots[cop.id]!.style.display = chasing ? '' : 'none';
+  audio.siren(chasing && mode === 'racing' ? Math.max(0.15, 1 - Math.abs(cop.s - p.s) / 220) : 0);
+  document.body.classList.toggle('cop-chase', chasing);
 
   // Name plates: only the two nearest rivals, skip any that would overlap
   const cand = sim.riders
@@ -240,6 +250,20 @@ function handleEvent(e: SimEvent) {
         setMode('finishing');
       }
       break;
+    case 'cop':
+      if (e.phase === 'chase') toast('POLICE! OUTRUN THEM', '#4d8bff');
+      else if (e.phase === 'lost') toast('YOU LOST THE POLICE', '#b6ff5c');
+      else {
+        lastFine = Math.min(cash, Math.max(300, Math.round(cash * 0.1)));
+        cash -= lastFine;
+        save('racex-cash', String(cash));
+        showCash();
+        audio.crash();
+        toast('BUSTED!', '#4d8bff');
+        finishDelay = 2.5;
+        setMode('finishing');
+      }
+      break;
     case 'wrecked':
       if (e.rider === p.id) {
         toast('BIKE WRECKED');
@@ -266,6 +290,8 @@ function setMode(m: Mode) {
   show('touch', input.isTouch && m === 'racing');
   if (view) view.cameraMode = m === 'menu' || m === 'shop' ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
   if (m !== 'racing' && m !== 'finishing') audio.engine(0, 0, false, false);
+  if (m !== 'racing') audio.siren(0);
+  if (m !== 'racing' && m !== 'finishing') document.body.classList.remove('cop-chase');
 }
 
 function showResults() {
@@ -274,12 +300,14 @@ function showResults() {
   list.innerHTML = '';
   const wrecked = p.state === 'wrecked';
   $('finish-kicker').textContent = wrecked ? 'RACE OVER' : p.place <= 3 ? 'QUALIFIED' : 'RACE COMPLETE';
-  $('finish-title').textContent = wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
-  const prize = wrecked || !p.place ? 0 : Math.round((PRIZES[p.place - 1] ?? 0) * (PAY[TRACKS[trackIdx]!.id] ?? 1));
+  $('finish-title').textContent = sim.busted ? 'BUSTED' : wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
+  const prize = wrecked || !p.place ? 0 : Math.round((PRIZES[p.place - 1] ?? 0) * (PAY[TRACKS[trackIdx]!.id] ?? 1) * DIFFICULTY[difficulty].prize);
   cash += prize;
   save('racex-cash', String(cash));
   showCash();
-  $('finish-sub').textContent = wrecked
+  $('finish-sub').textContent = sim.busted
+    ? `The police caught you. Fined ${money(lastFine)}.`
+    : wrecked
     ? 'Your bike is too damaged to go on. No prize money.'
     : p.place <= 3
       ? 'Podium finish! Spend it in the bike shop.'
@@ -336,7 +364,8 @@ async function enterFullscreenLandscape() {
 
 function newRace() {
   seed += 1;
-  sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice]);
+  sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty);
+  lastFine = 0;
   view.reset(sim);
   buildHud();
   finishDelay = 0;
@@ -466,6 +495,19 @@ function chooseTrack(step: number) {
   showTrack();
   if (mode === 'menu' && view) newRace();
 }
+function showDifficulty() {
+  document.querySelectorAll<HTMLButtonElement>('#diff button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.diff === difficulty)));
+  $('diff-blurb').textContent = DIFFICULTY[difficulty].blurb;
+}
+document.querySelectorAll<HTMLButtonElement>('#diff button').forEach((b) =>
+  b.addEventListener('click', () => {
+    difficulty = b.dataset.diff as Difficulty;
+    save('racex-diff', difficulty);
+    showDifficulty();
+    if (mode === 'menu' && view) newRace();
+  }),
+);
+showDifficulty();
 $('trk-prev').addEventListener('click', () => chooseTrack(-1));
 $('trk-next').addEventListener('click', () => chooseTrack(1));
 showTrack();
