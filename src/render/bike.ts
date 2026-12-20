@@ -260,6 +260,11 @@ function blurTexture() {
 let TYRE_TEX: THREE.Texture | null = null;
 let ROTOR_TEX: THREE.Texture | null = null;
 let BLUR_TEX: THREE.Texture | null = null;
+/** The shared spin-blur disc texture, for wheels built elsewhere. */
+export function wheelBlurTexture() {
+  BLUR_TEX ??= blurTexture();
+  return BLUR_TEX;
+}
 
 export interface Wheel extends THREE.Group {
   userData: { spin: THREE.Group; spokes: THREE.Material[]; blur: THREE.MeshBasicMaterial; angle: number };
@@ -357,7 +362,8 @@ function makeWheel(radius: number, width: number, rimMat: THREE.MeshPhysicalMate
 export function spinWheel(w: Wheel, speed: number, radius: number, dt: number) {
   const rps = speed / (2 * Math.PI * radius);
   const blurK = THREE.MathUtils.smoothstep(rps, 4, 9);
-  const shown = Math.min(rps, 7.5);
+  // Model wheels have no spoke fade, so keep their visible turn slow enough not to strobe under the blur.
+  const shown = Math.min(rps, w.userData.spokes.length ? 7.5 : 3);
   w.userData.angle = (w.userData.angle + shown * Math.PI * 2 * dt) % (Math.PI * 2);
   w.userData.spin.rotation.x = w.userData.angle;
   w.userData.blur.opacity = blurK * 0.85;

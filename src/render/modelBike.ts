@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { SportBike, Wheel, BikeMaterials } from './bike';
+import { wheelBlurTexture, type SportBike, type Wheel, type BikeMaterials } from './bike';
 
 /**
  * Bikes made from real 3D models (Sketchfab, credited in CREDITS.txt), prepared offline by
@@ -16,17 +16,29 @@ const MOUNTS: Record<ModelName, { seat: [number, number, number]; grip: [number,
   triple: { seat: [0, 0.85, -0.3], grip: [0.37, 1.0, 0.32], peg: [0.2, 0.42, -0.3] },
 };
 
-function wheelFrom(group: THREE.Object3D, lean: THREE.Group): Wheel {
-  const box = new THREE.Box3().setFromObject(group);
-  const centre = box.getCenter(new THREE.Vector3());
+interface Axle { centre: [number, number, number]; axis: [number, number, number] }
+
+/** Hang the wheel's parts on a pivot at its true axle (fitted offline to the tyre), so it spins true. */
+function wheelFrom(group: THREE.Object3D, lean: THREE.Group, axle: Axle | undefined, halfWidth: number): Wheel {
+  const centre = axle ? new THREE.Vector3(...axle.centre) : new THREE.Box3().setFromObject(group).getCenter(new THREE.Vector3());
   const w = new THREE.Group() as Wheel;
   const spin = new THREE.Group();
   w.position.copy(centre);
+  if (axle) w.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), new THREE.Vector3(...axle.axis).normalize());
   w.add(spin);
   lean.add(w);
   w.updateMatrixWorld(true);
   spin.attach(group);
-  w.userData = { spin, spokes: [], blur: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 }), angle: 0 };
+  // Spin-blur discs over each side of the rim, faded in at speed (see spinWheel).
+  const tyreR = axle ? axle.centre[1] : 0.29;
+  const blur = new THREE.MeshBasicMaterial({ map: wheelBlurTexture(), color: 0x2a2b2e, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  for (const sx of [-1, 1]) {
+    const d = new THREE.Mesh(new THREE.CircleGeometry(tyreR * 0.74, 40), blur);
+    d.rotation.y = Math.PI / 2;
+    d.position.x = sx * halfWidth;
+    w.add(d);
+  }
+  w.userData = { spin, spokes: [], blur, angle: 0 };
   return w;
 }
 
@@ -65,8 +77,9 @@ export function buildModelBike(gltf: GLTF, name: ModelName, color: number, accen
     }
   });
   const find = (n: string) => model.getObjectByName(n)!;
-  const frontWheel = wheelFrom(find('wheelF'), lean);
-  const rearWheel = wheelFrom(find('wheelR'), lean);
+  const extras = (gltf.parser.json.extras ?? {}) as { axleF?: Axle; axleR?: Axle };
+  const frontWheel = wheelFrom(find('wheelF'), lean, extras.axleF, 0.065);
+  const rearWheel = wheelFrom(find('wheelR'), lean, extras.axleR, 0.09);
   const radius = (gltf.parser.json.extras?.wheelRadius as number | undefined) ?? 0.29;
   // The model's front end does not steer; the fork group is kept for the shared interface.
   const fork = new THREE.Group();
