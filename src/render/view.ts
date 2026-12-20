@@ -240,8 +240,11 @@ export class View {
     obj.position.set(p.x, p.y, p.z);
     obj.rotation.order = 'YXZ';
     obj.rotation.y = Math.atan2(ahead.x - p.x, ahead.z - p.z) + yaw;
-    obj.rotation.x = -Math.atan2(ahead.y - p.y, 2);
-    obj.rotation.z = 0;
+    // Pitch with the slope in the direction the object faces: a car turned round
+    // to come towards us must tilt the other way, or it noses into the road.
+    const slope = Math.atan2(ahead.y - p.y, 2);
+    obj.rotation.x = -slope * Math.cos(yaw);
+    obj.rotation.z = -slope * Math.sin(yaw);
   }
 
   private updateRider(r: Rider, v: RiderView, dt: number, near: boolean) {
