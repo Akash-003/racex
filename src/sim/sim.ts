@@ -393,7 +393,9 @@ export class RaceSim {
 
     // Steering: lateral speed follows the stick; bends push riders outward.
     const grip = 1 - Math.min(0.35, r.speed / 260);
-    const targetVx = c.steer * STEER_SPEED * r.bike.steer * grip;
+    // A bike only moves sideways when it is rolling: none at a standstill, full from about 30 km/h.
+    const rolling = Math.min(1, r.speed / 8);
+    const targetVx = c.steer * STEER_SPEED * r.bike.steer * grip * rolling;
     r.vx += (targetVx - r.vx) * Math.min(1, dt * 7 * r.bike.steer);
     const drift = sample.curve * r.speed * r.speed * DRIFT;
     r.x += (r.vx - drift) * dt;

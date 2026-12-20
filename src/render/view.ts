@@ -43,6 +43,7 @@ import type { Track } from '../sim/track';
 import { Particles } from './particles';
 
 const MAX_LEAN = 0.72;
+const TYRE_HALF_WIDTH = 0.09;
 
 interface RiderView {
   kind: string;
@@ -294,7 +295,11 @@ export class View {
       v.slideYaw += v.slideYawSpeed * dt;
     }
     this.placeOnTrack(bike.root, rs, rx, v.slideYaw);
-    bike.lean.rotation.z = r.state === 'crashed' ? r.lean : r.lean * MAX_LEAN;
+    const lean = r.state === 'crashed' ? r.lean : r.lean * MAX_LEAN;
+    bike.lean.rotation.z = lean;
+    // Leaning rolls the bike onto the tyre's shoulder, so lift it by the tyre's half-width
+    // or the edge of the tread digs into the road.
+    bike.lean.position.y = r.state === 'crashed' ? 0 : TYRE_HALF_WIDTH * Math.abs(Math.sin(lean));
     if (bike.flame) {
       const on = r.nitroOn && r.state === 'riding';
       bike.flame.visible = on;
