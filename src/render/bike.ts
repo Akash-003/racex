@@ -74,20 +74,22 @@ function decalTexture(num: number, accent: string) {
   return t;
 }
 
-function liveryMaterial(color: number, accentColor: number, num = 21) {
+function liveryMaterial(color: number, accentColor: number, num = 21, kick = 0) {
   // Metallic base under a deep clear coat, like a race fairing.
   const m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.04 });
   const uAccent = { value: new THREE.Color(accentColor) };
   const accentCss = '#' + new THREE.Color(accentColor).getHexString();
+  const uKick = { value: kick };
   const uDecal = { value: decalTexture(num, accentCss === '#111111' ? '#e8c44a' : accentCss) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uAccent = uAccent;
     sh.uniforms.uDecal = uDecal;
+    sh.uniforms.uKick = uKick;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBody;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBody = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBody;\nuniform vec3 uAccent;\nuniform sampler2D uDecal;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBody;\nuniform vec3 uAccent;\nuniform sampler2D uDecal;\nuniform float uKick;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -96,7 +98,7 @@ function liveryMaterial(color: number, accentColor: number, num = 21) {
           float line = 0.5 + (z - 0.1) * 0.34;
           float aa = 0.006;
           float flash = smoothstep(line - aa, line + aa, y) * (1.0 - smoothstep(line + 0.09 - aa, line + 0.09 + aa, y)) * step(-0.08, z) * smoothstep(0.05, 0.09, ax);
-          float tl = 0.9 + (-0.45 - z) * 0.15;
+          float tl = 0.9 + (-0.45 - z) * (0.15 + 0.32 * uKick);
           float tail = smoothstep(tl - aa, tl + aa, y) * (1.0 - smoothstep(tl + 0.035 - aa, tl + 0.035 + aa, y)) * step(z, -0.45) * smoothstep(0.03, 0.05, ax);
           float belly = 1.0 - smoothstep(0.36, 0.37, y - (z > 0.6 ? (z - 0.6) * 0.5 : 0.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, uAccent, max(flash, tail));
@@ -107,17 +109,22 @@ function liveryMaterial(color: number, accentColor: number, num = 21) {
           diffuseColor.rgb = mix(diffuseColor.rgb, carbon, belly * step(-0.1, z));
           // Side decals: number board on the fairing, team script on the tail. Reads correctly from each side.
           float side = sign(vBody.x);
-          vec2 nb = vec2((side > 0.0 ? 0.98 - z : z - 0.48) / 0.5, (y - 0.6) / 0.36);
-          if (ax > 0.08 && nb.x > 0.0 && nb.x < 1.0 && nb.y > 0.0 && nb.y < 1.0 && z > 0.45) {
+          vec2 nb = vec2((side > 0.0 ? 0.98 - uKick * 0.08 - z : z - 0.48 + uKick * 0.08) / 0.5, (y - 0.6 - uKick * 0.07) / 0.36);
+          if (ax > 0.08 && nb.x > 0.0 && nb.x < 1.0 && nb.y > 0.0 && nb.y < 1.0 && z > 0.45 - uKick * 0.08) {
             vec4 d = texture2D(uDecal, vec2(nb.x, 0.5 + nb.y * 0.5));
             diffuseColor.rgb = mix(diffuseColor.rgb, d.rgb, d.a);
           }
-          vec2 tb = vec2((side > 0.0 ? -0.5 - z : z + 1.0) / 0.5, (y - 0.86) / 0.2);
+          vec2 tb = vec2((side > 0.0 ? -0.5 - z : z + 1.0) / 0.5, (y - 0.86 - uKick * max(0.0, -0.55 - z) * 0.42) / 0.2);
           if (ax > 0.03 && tb.x > 0.0 && tb.x < 1.0 && tb.y > 0.0 && tb.y < 1.0) {
             vec4 d = texture2D(uDecal, vec2(tb.x, tb.y * 0.5));
             diffuseColor.rgb = mix(diffuseColor.rgb, d.rgb, d.a);
           }
-          float nose = smoothstep(1.035, 1.04, z);
+          // Side vents behind the front wheel: dark slatted gills (superbike only)
+          float vz = z + (y - 0.5) * 0.55;
+          float vent = uKick * step(0.12, ax) * step(0.2, vz) * step(vz, 0.42) * step(0.5, y) * step(y, 0.68);
+          float slat = smoothstep(0.45, 0.5, fract(vz * 28.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012) + slat * 0.05, vent);
+          float nose = smoothstep(1.035, 1.04, z) * (1.0 - uKick * step(0.846, y));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02), nose);
         }`,
       );
@@ -380,7 +387,7 @@ export interface SportBike {
 
 export type BikeStyle = 'super' | 'naked' | 'tourer';
 
-const SUPER_HULL: Section[] = [
+const BASE_HULL: Section[] = [
       { z: -1.1, y0: 1.02, y1: 1.06, w: 0.012, n: 2.4 },
       { z: -1.02, y0: 0.98, y1: 1.1, w: 0.05, n: 2.6 },
       { z: -0.82, y0: 0.9, y1: 1.04, w: 0.075, n: 2.8 },
@@ -395,11 +402,31 @@ const SUPER_HULL: Section[] = [
       { z: 1.0, y0: 0.72, y1: 0.94, w: 0.08, n: 2.4 },
       { z: 1.1, y0: 0.82, y1: 0.87, w: 0.015, n: 2.2 },
     ];
+/**
+ * Litre-class superbike: a sharp beak nose with a ram-air mouth, a tall narrow cowl,
+ * deep side panels, and a short tail kicked up high behind the seat.
+ */
+const SUPER_HULL: Section[] = [
+  { z: -1.0, y0: 1.12, y1: 1.17, w: 0.012, n: 2.2 },
+  { z: -0.95, y0: 1.05, y1: 1.2, w: 0.045, n: 2.3 },
+  { z: -0.8, y0: 0.96, y1: 1.12, w: 0.068, n: 2.4 },
+  { z: -0.62, y0: 0.87, y1: 1.0, w: 0.088, n: 2.6 },
+  { z: -0.34, y0: 0.8, y1: 0.93, w: 0.11, n: 2.8 },
+  { z: -0.14, y0: 0.74, y1: 0.99, w: 0.15, n: 3, top: 0.8 },
+  { z: 0.05, y0: 0.6, y1: 1.08, w: 0.165, n: 3, top: 0.7 },
+  { z: 0.24, y0: 0.37, y1: 1.1, w: 0.176, n: 2.6, top: 0.6 },
+  { z: 0.42, y0: 0.42, y1: 1.08, w: 0.178, n: 2.5, top: 0.56 },
+  { z: 0.6, y0: 0.63, y1: 1.06, w: 0.172, n: 2.4, top: 0.52 },
+  { z: 0.78, y0: 0.67, y1: 1.03, w: 0.15, n: 2.3, top: 0.52 },
+  { z: 0.92, y0: 0.7, y1: 0.99, w: 0.105, n: 2.2, top: 0.58 },
+  { z: 1.04, y0: 0.75, y1: 0.93, w: 0.055, n: 2.1 },
+  { z: 1.14, y0: 0.825, y1: 0.86, w: 0.014, n: 2 },
+];
 const HULLS: Record<BikeStyle, Section[]> = {
   super: SUPER_HULL,
   // Naked: tank and tail only, the engine and frame on show
   naked: [
-    ...SUPER_HULL.slice(0, 5),
+    ...BASE_HULL.slice(0, 5),
     { z: -0.14, y0: 0.8, y1: 1.0, w: 0.14, n: 3.2, top: 0.8 },
     { z: 0.05, y0: 0.78, y1: 1.1, w: 0.165, n: 3.2, top: 0.72 },
     { z: 0.28, y0: 0.8, y1: 1.12, w: 0.16, n: 3.2, top: 0.68 },
@@ -407,7 +434,7 @@ const HULLS: Record<BikeStyle, Section[]> = {
     { z: 0.52, y0: 0.93, y1: 1.0, w: 0.02, n: 2.4 },
   ],
   // Sport-tourer: fuller fairing, taller and wider
-  tourer: SUPER_HULL.map((sec) => ({ ...sec, w: sec.w * 1.14, y1: sec.y1 + (sec.z > 0.2 && sec.z < 1.0 ? 0.05 : 0) })),
+  tourer: BASE_HULL.map((sec) => ({ ...sec, w: sec.w * 1.14, y1: sec.y1 + (sec.z > 0.2 && sec.z < 1.0 ? 0.05 : 0) })),
 };
 /** Bar shape per style, in fork space: grip x, bar height, sweep. */
 const BARS: Record<BikeStyle, { x: number; y: number; sweep: number }> = {
@@ -417,7 +444,7 @@ const BARS: Record<BikeStyle, { x: number; y: number; sweep: number }> = {
 };
 
 export function buildSportBike(color: number, accentColor: number, style: BikeStyle = 'super', rimHex?: number, num = 21): SportBike {
-  const paint = liveryMaterial(color, accentColor, num);
+  const paint = liveryMaterial(color, accentColor, num, style === 'super' ? 1 : 0);
   const screenLift = style === 'tourer' ? 0.2 : 0;
   const accent = new THREE.MeshPhysicalMaterial({ color: accentColor, roughness: 0.3, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.1 });
   const root = new THREE.Group();
@@ -508,7 +535,11 @@ export function buildSportBike(color: number, accentColor: number, style: BikeSt
   // Windscreen: a thin curved shell over the cowl
   const screen = new THREE.Mesh(
     loft(
-      [
+      style === 'super' ? [
+        { z: 0.48, y0: 1.07, y1: 1.15, w: 0.11, n: 2.2 },
+        { z: 0.64, y0: 1.05, y1: 1.11, w: 0.13, n: 2.2 },
+        { z: 0.82, y0: 1.01, y1: 1.04, w: 0.12, n: 2.4 },
+      ] : [
         { z: 0.56, y0: 1.1, y1: 1.22 + screenLift, w: 0.13 + screenLift * 0.3, n: 2.2 },
         { z: 0.7, y0: 1.04, y1: 1.16 + screenLift * 0.6, w: 0.19 + screenLift * 0.3, n: 2.2 },
         { z: 0.86, y0: 0.98, y1: 1.06, w: 0.2, n: 2.4 },
@@ -640,30 +671,80 @@ export function buildSportBike(color: number, accentColor: number, style: BikeSt
     plate.position.set(side * 0.15, 0.55, -0.42);
     lean.add(peg, plate);
   }
-  // Under-tail exhaust can
-  const can = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.42, 16), shared.metal);
-  can.rotation.x = Math.PI / 2 - 0.35;
-  can.position.set(0.17, 0.62, -0.62);
-  const canTip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 16), shared.dark);
-  canTip.rotation.x = Math.PI / 2 - 0.35;
-  canTip.position.set(0.17, 0.55, -0.83);
-  lean.add(can, canTip);
-  // Lights
-  for (const x of style === 'naked' ? [] : [-0.09, 0.09]) {
-    const h = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), shared.head);
-    h.scale.set(1, 0.55, 0.4);
-    h.position.set(x * 0.7, 0.86, 1.05);
-    lean.add(h);
+  if (style === 'super') {
+    // Short stubby side can low on the right, with a carbon heat shield and a black tip
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.34, 18), shared.brushed);
+    can.rotation.x = Math.PI / 2 - 0.22;
+    can.position.set(0.2, 0.4, -0.3);
+    const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.086, 0.2, 18, 1, true, -0.4, 1.6), shared.dark);
+    shield.rotation.x = Math.PI / 2 - 0.22;
+    shield.position.set(0.2, 0.41, -0.27);
+    const canTip = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.068, 0.05, 18), shared.dark);
+    canTip.rotation.x = Math.PI / 2 - 0.22;
+    canTip.position.set(0.2, 0.36, -0.48);
+    lean.add(can, shield, canTip);
+  } else {
+    // Under-tail exhaust can
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.42, 16), shared.metal);
+    can.rotation.x = Math.PI / 2 - 0.35;
+    can.position.set(0.17, 0.62, -0.62);
+    const canTip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 16), shared.dark);
+    canTip.rotation.x = Math.PI / 2 - 0.35;
+    canTip.position.set(0.17, 0.55, -0.83);
+    lean.add(can, canTip);
   }
-  const tl = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.03), shared.tail);
-  tl.position.set(0, 0.985, -1.06);
-  lean.add(tl);
+  // Lights
+  if (style === 'super') {
+    // Twin slim slit headlights swept back along the beak, and winglets on the cowl
+    for (const side of [-1, 1]) {
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.02, 0.01), shared.head);
+      slit.rotation.set(0, side * 1.1, side * -0.3);
+      slit.position.set(side * 0.079, 0.87, 0.965);
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.036, 0.008), shared.dark);
+      brow.rotation.copy(slit.rotation);
+      brow.position.set(side * 0.076, 0.866, 0.962);
+      lean.add(brow, slit);
+      // Profile drawn as (z, outward), turned so 'outward' points away from the bike with a little dihedral
+      const wing = panel([[-0.06, 0], [0.07, 0], [0.05, 0.06], [-0.05, 0.045]], 0.012, shared.dark, 0.004);
+      wing.rotation.z = -side * (Math.PI / 2 - 0.18);
+      wing.position.set(side * 0.14, 0.79, 0.8);
+      lean.add(wing);
+    }
+    // Slim LED tail light under the kicked-up tail, and a short tail tidy
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.03), shared.tail);
+    tl.position.set(0, 1.11, -0.985);
+    tl.rotation.x = -0.5;
+    const tidy = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.012), shared.dark);
+    tidy.rotation.x = 0.7;
+    tidy.position.set(0, 1.0, -0.86);
+    lean.add(tl, tidy);
+  } else {
+    for (const x of style === 'naked' ? [] : [-0.09, 0.09]) {
+      const h = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), shared.head);
+      h.scale.set(1, 0.55, 0.4);
+      h.position.set(x * 0.7, 0.86, 1.05);
+      lean.add(h);
+    }
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.03), shared.tail);
+    tl.position.set(0, 0.985, -1.06);
+    lean.add(tl);
+  }
   // Mirrors
   for (const side of [-1, 1]) {
     const mirror = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 6), shared.dark);
     mirror.scale.set(1, 0.6, 0.4);
     if (style === 'naked') mirror.position.set(side * 0.33, 1.28, 0.36);
     else mirror.position.set(side * (style === 'tourer' ? 0.27 : 0.23), 1.08, 0.68);
+    if (style === 'super') {
+      // Angular housing on a short stalk off the cowl
+      mirror.scale.set(1.5, 0.5, 0.45);
+      mirror.position.set(side * 0.25, 1.1, 0.66);
+      mirror.rotation.z = side * 0.12;
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.1, 6), shared.dark);
+      stalk.rotation.z = side * 1.0;
+      stalk.position.set(side * 0.2, 1.07, 0.67);
+      lean.add(stalk);
+    }
     lean.add(mirror);
   }
 
