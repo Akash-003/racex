@@ -108,6 +108,7 @@ function updateHud(dt: number) {
   if (burning !== document.body.classList.contains('nitro-on')) {
     document.body.classList.toggle('nitro-on', burning);
     if (burning) audio.nitro();
+    else audio.nitroEnd();
   }
   hud.stamina.style.width = `${Math.max(0, p.stamina)}%`;
   hud.damage.style.width = `${100 - p.damage}%`;

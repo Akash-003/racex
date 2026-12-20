@@ -50,6 +50,8 @@ export interface Rider {
   damage: number; // bike damage 0..100; at 100 the bike is wrecked
   nitro: number; // 0..1 tank
   nitroOn: boolean;
+  /** Set when the tank runs dry; nitro stays off until the button is let go and the tank has refilled a little. */
+  nitroLock: boolean;
   state: RiderState;
   crashTimer: number;
   crash: { x: number; s: number; vx: number; vs: number; spin: number; t: number };

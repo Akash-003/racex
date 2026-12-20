@@ -186,9 +186,11 @@ export class Audio {
   }
 
   /** Nitro kick: a rising whoosh and a couple of exhaust bangs. */
+  private nitroGain: GainNode | null = null;
   nitro() {
     const ctx = this.ctx;
     if (!ctx || !this.noise || !this.master) return;
+    this.nitroEnd();
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
@@ -200,11 +202,22 @@ export class Audio {
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.5, t + 0.08);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    g.gain.exponentialRampToValueAtTime(0.08, t + 0.7);
     src.connect(f).connect(g).connect(this.master);
-    src.start(t, Math.random(), 1);
+    src.start(t, Math.random(), 0.9);
+    this.nitroGain = g;
     this.pop(0.7);
     setTimeout(() => this.pop(0.5), 90);
+  }
+
+  /** Cut the whoosh the moment the nitro stops. */
+  nitroEnd() {
+    const ctx = this.ctx;
+    if (!ctx || !this.nitroGain) return;
+    const t = ctx.currentTime;
+    this.nitroGain.gain.cancelScheduledValues(t);
+    this.nitroGain.gain.setTargetAtTime(0.0001, t, 0.05);
+    this.nitroGain = null;
   }
 
   private pop(level: number) {

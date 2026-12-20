@@ -105,6 +105,7 @@ export class RaceSim {
         damage: 0,
         nitro: 1,
         nitroOn: false,
+        nitroLock: false,
         state: 'riding',
         crashTimer: 0,
         crash: { x: 0, s: 0, vx: 0, vs: 0, spin: 0, t: 0 },
@@ -269,8 +270,10 @@ export class RaceSim {
     const offroad = Math.abs(r.x) > ROAD_HALF_WIDTH;
 
     // Speed
-    r.nitroOn = c.nitro && r.nitro > 0.02 && c.throttle > 0;
+    if (!c.nitro && r.nitro > 0.15) r.nitroLock = false;
+    r.nitroOn = c.nitro && !r.nitroLock && r.nitro > 0 && c.throttle > 0;
     r.nitro = r.nitroOn ? Math.max(0, r.nitro - dt / 3) : Math.min(1, r.nitro + dt / 25);
+    if (r.nitroOn && r.nitro <= 0) r.nitroLock = true;
     const top = (offroad ? OFFROAD_TOP : r.bike.top * r.skill) + (r.nitroOn ? NITRO_BONUS : 0);
     if (c.throttle > 0 && r.speed < top) {
       r.speed += (ACCEL * r.bike.accel + (r.nitroOn ? 10 : 0)) * c.throttle * (1 - (r.speed / top) ** 2) * dt;
