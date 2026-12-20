@@ -12,15 +12,19 @@ import { buildSportBike, spinWheel, type SportBike, type BikeStyle } from './bik
 
 /** The player rides the superbike, which keeps the view over it clear. */
 const PLAYER_LOOK = { style: 'super' as BikeStyle, accent: 0xffffff, rim: 0xc8202a };
-/** Each rival gets a different machine. */
-const BIKE_LOOKS: { style: BikeStyle; accent: number; rim: number }[] = [
-  { style: 'super', accent: 0x111111, rim: 0x16171a },
-  { style: 'naked', accent: 0xf2f2f2, rim: 0xc9a04a },
-  { style: 'tourer', accent: 0x2a2c30, rim: 0x6d727a },
-  { style: 'super', accent: 0xffffff, rim: 0xc8202a },
-  { style: 'naked', accent: 0x111111, rim: 0x16171a },
-  { style: 'super', accent: 0xf0c020, rim: 0xd0d4da },
+/** Rival trims, picked by rider id so two bikes of one type still differ. */
+const RIVAL_TRIMS: { accent: number; rim: number }[] = [
+  { accent: 0x111111, rim: 0x16171a },
+  { accent: 0xf2f2f2, rim: 0xc9a04a },
+  { accent: 0x2a2c30, rim: 0x6d727a },
+  { accent: 0xffffff, rim: 0xc8202a },
+  { accent: 0x111111, rim: 0xc9a04a },
+  { accent: 0xf0c020, rim: 0xd0d4da },
 ];
+function bikeFor(r: Rider): SportBike {
+  const trim = r.isPlayer ? PLAYER_LOOK : RIVAL_TRIMS[r.id % RIVAL_TRIMS.length]!;
+  return buildSportBike(r.color, trim.accent, r.bike.kind as BikeStyle, trim.rim);
+}
 import { buildCar, type CarModel } from './cars';
 import { RiderRig, type RiderAction } from './rider';
 import { buildWorld, FOG_COLOR, type World } from './world';
@@ -29,6 +33,7 @@ import { Particles } from './particles';
 const MAX_LEAN = 0.72;
 
 interface RiderView {
+  kind: string;
   bike: SportBike;
   rig: RiderRig;
   prevState: Rider['state'];
@@ -97,13 +102,12 @@ export class View {
     this.scene.environmentRotation.y = Math.atan2(this.world.sunDir.z, this.world.sunDir.x);
     this.scene.add(this.world.group);
 
-    sim.riders.forEach((r, i) => {
-      const look = r.isPlayer ? PLAYER_LOOK : BIKE_LOOKS[i % BIKE_LOOKS.length]!;
-      const bike = buildSportBike(r.color, look.accent, look.style, look.rim);
+    sim.riders.forEach((r) => {
+      const bike = bikeFor(r);
       const rig = new RiderRig(assets.rider, r.color);
       this.scene.add(bike.root);
       rig.mount(bike);
-      this.riders.push({ bike, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0 });
+      this.riders.push({ bike, kind: r.bike.kind, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0 });
     });
     for (let i = 0; i < sim.traffic.length; i++) {
       const car = buildCar();
@@ -154,7 +158,15 @@ export class View {
     this.sim = sim;
     this.prev = new Float64Array(0);
     this.shake = 0;
-    this.riders.forEach((v) => {
+    this.riders.forEach((v, i) => {
+      const r = sim.riders[i]!;
+      if (v.kind !== r.bike.kind) {
+        // The player picked another machine: swap the model.
+        this.scene.remove(v.bike.root);
+        v.bike = bikeFor(r);
+        v.kind = r.bike.kind;
+        this.scene.add(v.bike.root);
+      }
       v.prevState = 'riding';
       v.slideYaw = 0;
       v.finishT = 0;

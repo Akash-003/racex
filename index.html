@@ -68,13 +68,16 @@
         <div class="logo big">RACE<span>X</span></div>
         <p class="tag">COASTAL HIGHWAY · 7 KM · 6 RIDERS</p>
       </div>
-      <button id="start-btn" class="press">
-        <span class="desktop-only">PRESS ENTER TO RIDE</span><span class="touch-only">TAP TO RIDE</span>
-      </button>
+      <div class="title-mid">
+        <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
+        <button id="start-btn" class="press">
+          <span class="desktop-only">PRESS ENTER TO RIDE</span><span class="touch-only">TAP TO RIDE</span>
+        </button>
+      </div>
       <div class="title-bottom">
         <div class="keys desktop-only">
           <span><kbd>↑</kbd><kbd>↓</kbd> throttle / brake</span>
-          <span><kbd>←</kbd><kbd>→</kbd> steer</span>
+          <span><kbd>←</kbd><kbd>→</kbd> steer · pick bike</span>
           <span><kbd>J</kbd><kbd>L</kbd> punch</span>
           <span><kbd>K</kbd> kick</span>
           <span><kbd>Space</kbd> nitro</span>
@@ -106,6 +109,7 @@
         <p id="finish-sub" class="sub"></p>
         <ol id="results"></ol>
         <button id="again-btn" class="btn primary">RACE AGAIN</button>
+        <button id="garage-btn" class="btn">CHANGE BIKE</button>
       </div>
     </div>
 

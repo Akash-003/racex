@@ -1,6 +1,5 @@
 import { ROAD_HALF_WIDTH } from './track';
 import type { RaceSim } from './sim';
-import { TOP_SPEED } from './sim';
 import type { Controls, Rider } from './types';
 
 const LOOKAHEAD = 70;
@@ -54,16 +53,17 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   // 3. Steer to the line, leaning into bends to cancel the outward drift.
   const drift = sample.curve * r.speed * r.speed * 0.17;
   const wantVx = (aimX - r.x) * 1.6 + drift;
-  const steer = Math.max(-1, Math.min(1, wantVx / 9));
+  const steer = Math.max(-1, Math.min(1, wantVx / (9 * r.bike.steer)));
 
   // 4. Speed: personal pace plus a mild catch-up so races stay close.
   let pace = r.skill;
   if (ds > 120) pace += 0.07; // player well ahead
   else if (ds < -200) pace -= 0.08; // rival well ahead
-  if (hunting && Math.abs(ds) < 6) pace = player.speed / TOP_SPEED + Math.sign(ds) * 0.03;
-  const target = TOP_SPEED * pace;
+  if (hunting && Math.abs(ds) < 6) pace = player.speed / r.bike.top + Math.sign(ds) * 0.03;
+  const target = r.bike.top * pace;
   const throttle = r.speed < target ? 1 : 0;
-  const brake = current < 18 && r.speed > 20 ? 0.6 : r.speed > target + 4 ? 0.3 : 0;
+  // Faster bikes need more room to stop, so brake on time-to-impact, not distance.
+  const brake = current < Math.max(18, r.speed * 0.4) && r.speed > 20 ? 0.6 : r.speed > target + 4 ? 0.3 : 0;
 
   // 5. Attack anyone alongside, the player most of all.
   let punch = false;

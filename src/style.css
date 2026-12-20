@@ -140,6 +140,30 @@ body.touch .desktop-only, body:not(.touch) .touch-only { display: none !importan
   h2 { font-size: 40px; }
   .panel { gap: 8px; }
   #results li { padding: 4px 12px; font-size: 13px; }
-  .logo.big { font-size: 84px; }
+  .logo.big { font-size: 60px; }
+  .title-top { padding-top: 0; }
+  .tag { margin-top: 4px; font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) { .press { animation: none; } .countdown.pop { animation: none; } }
+
+/* Bike picker */
+.title-mid { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.garage { display: flex; gap: 12px; }
+.bike-card { width: 178px; padding: 10px 12px 12px; text-align: left; background: rgba(8, 9, 13, 0.72); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--ink); font-family: var(--ui); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); transition: transform 0.15s, border-color 0.15s, background 0.15s; cursor: pointer; }
+.bike-card:hover { border-color: rgba(255, 255, 255, 0.4); }
+.bike-card[aria-checked='true'] { background: linear-gradient(160deg, rgba(120, 14, 44, 0.92), rgba(16, 10, 14, 0.9)); border-color: var(--hot); transform: translateY(-3px); }
+.bike-card h3 { margin: 0; font-family: var(--display); font-size: 16px; letter-spacing: 0.06em; font-weight: 400; }
+.bike-card .blurb { margin: 2px 0 8px; font-size: 11.5px; color: var(--dim); line-height: 1.3; min-height: 2.6em; }
+.bike-card .stat { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 6px; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-top: 4px; }
+.bike-card .bar { height: 5px; background: rgba(255, 255, 255, 0.12); }
+.bike-card .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), var(--hot)); }
+.bike-card[aria-checked='false'] .bar i { background: rgba(255, 255, 255, 0.55); }
+@media (max-height: 480px) {
+  .title-mid { gap: 10px; }
+  .bike-card { width: 162px; padding: 7px 9px 9px; }
+  .bike-card h3 { font-size: 13px; }
+  .bike-card .blurb { display: none; }
+  .bike-card .stat { margin-top: 3px; grid-template-columns: 56px 1fr; font-size: 9.5px; }
+  .press { font-size: 18px; padding: 10px 30px; }
+}
+#results li small { color: var(--dim); font-weight: 400; font-size: 0.78em; letter-spacing: 0.04em; }

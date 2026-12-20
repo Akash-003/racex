@@ -1,5 +1,5 @@
 import { LANES, ROAD_HALF_WIDTH, SHOULDER, Track } from './track';
-import type { Controls, Rider, SimEvent, TrafficCar, Weapon } from './types';
+import type { BikeKind, BikeSpec, Controls, Rider, SimEvent, TrafficCar, Weapon } from './types';
 import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
 
@@ -18,7 +18,7 @@ const CAR_MIX: CarKind[] = ['hatch', 'hatch', 'hatch', 'sedan', 'sedan', 'sedan'
 const CAR_COLORS = [0xe9e9e6, 0xe9e9e6, 0xb8bcc2, 0xb8bcc2, 0x6c7077, 0x18191c, 0x18191c, 0x1f3352, 0x8e1b1b, 0x5a1420, 0xc8b89a, 0x2f4a3a, 0x3d6ea8];
 
 // Tuning, in metres and seconds.
-export const TOP_SPEED = 70; // ~250 km/h
+export const TOP_SPEED = 74; // fastest bike, ~265 km/h
 const NITRO_BONUS = 14;
 const ACCEL = 16;
 const BRAKE = 34;
@@ -44,12 +44,24 @@ export class Rng {
   }
 }
 
-const RIVALS: { name: string; color: number; skill: number; aggression: number; weapon: Weapon }[] = [
-  { name: 'Vex', color: 0xff3b6b, skill: 0.97, aggression: 0.8, weapon: 'chain' },
-  { name: 'Juno', color: 0x36d6ff, skill: 0.95, aggression: 0.3, weapon: 'none' },
-  { name: 'Brick', color: 0xffa53b, skill: 0.9, aggression: 0.95, weapon: 'club' },
-  { name: 'Sable', color: 0xa86bff, skill: 0.93, aggression: 0.5, weapon: 'none' },
-  { name: 'Ozzy', color: 0x7dff6b, skill: 0.88, aggression: 0.6, weapon: 'none' },
+/**
+ * Three machines with real trade-offs:
+ * superbike: fastest flat out, but twitchy to brake and fragile in a crash;
+ * naked: quickest off the line and through traffic, lowest top speed;
+ * tourer: heavy and slow to pick up, but hard to shove and shrugs off crashes.
+ */
+export const BIKES: Record<BikeKind, BikeSpec> = {
+  super: { kind: 'super', label: 'Superbike', top: 74, accel: 1.0, brake: 1.0, steer: 0.95, armour: 0.8, mass: 1.0 },
+  naked: { kind: 'naked', label: 'Streetfighter', top: 64, accel: 1.3, brake: 1.1, steer: 1.25, armour: 1.0, mass: 0.9 },
+  tourer: { kind: 'tourer', label: 'Tourer', top: 70, accel: 0.88, brake: 0.9, steer: 0.85, armour: 0.6, mass: 1.7 },
+};
+
+const RIVALS: { name: string; color: number; skill: number; aggression: number; weapon: Weapon; bike: BikeKind }[] = [
+  { name: 'Vex', color: 0xff3b6b, skill: 0.97, aggression: 0.8, weapon: 'chain', bike: 'super' },
+  { name: 'Juno', color: 0x36d6ff, skill: 0.97, aggression: 0.3, weapon: 'none', bike: 'naked' },
+  { name: 'Brick', color: 0xffa53b, skill: 0.94, aggression: 0.95, weapon: 'club', bike: 'tourer' },
+  { name: 'Sable', color: 0xa86bff, skill: 0.95, aggression: 0.5, weapon: 'none', bike: 'naked' },
+  { name: 'Ozzy', color: 0x7dff6b, skill: 0.88, aggression: 0.6, weapon: 'none', bike: 'super' },
 ];
 
 export class RaceSim {
@@ -61,7 +73,7 @@ export class RaceSim {
   finishedCount = 0;
   over = false;
 
-  constructor(readonly track: Track, seed = 7) {
+  constructor(readonly track: Track, seed = 7, playerBike: BikeKind = 'super') {
     this.rng = new Rng(seed);
     const grid = [
       { s: 34, x: 1.8 },
@@ -76,7 +88,7 @@ export class RaceSim {
     grid.forEach((g, i) => {
       const isPlayer = i === playerSlot;
       const r = isPlayer
-        ? { name: 'You', color: 0xf5f5f5, skill: 1, aggression: 0, weapon: 'none' as Weapon }
+        ? { name: 'You', color: 0xf5f5f5, skill: 1, aggression: 0, weapon: 'none' as Weapon, bike: playerBike }
         : RIVALS[rival++]!;
       this.riders.push({
         id: i,
@@ -88,6 +100,7 @@ export class RaceSim {
         vx: 0,
         speed: 0,
         lean: 0,
+        bike: BIKES[r.bike],
         stamina: 100,
         damage: 0,
         nitro: 1,
@@ -258,17 +271,17 @@ export class RaceSim {
     // Speed
     r.nitroOn = c.nitro && r.nitro > 0.02 && c.throttle > 0;
     r.nitro = r.nitroOn ? Math.max(0, r.nitro - dt / 3) : Math.min(1, r.nitro + dt / 25);
-    const top = (offroad ? OFFROAD_TOP : TOP_SPEED * r.skill) + (r.nitroOn ? NITRO_BONUS : 0);
+    const top = (offroad ? OFFROAD_TOP : r.bike.top * r.skill) + (r.nitroOn ? NITRO_BONUS : 0);
     if (c.throttle > 0 && r.speed < top) {
-      r.speed += (ACCEL + (r.nitroOn ? 10 : 0)) * c.throttle * (1 - (r.speed / top) ** 2) * dt;
+      r.speed += (ACCEL * r.bike.accel + (r.nitroOn ? 10 : 0)) * c.throttle * (1 - (r.speed / top) ** 2) * dt;
     }
-    r.speed -= (BRAKE * c.brake + DRAG + (r.speed > top ? 12 : 0)) * dt;
+    r.speed -= (BRAKE * r.bike.brake * c.brake + DRAG + (r.speed > top ? 12 : 0)) * dt;
     r.speed = Math.max(0, r.speed);
 
     // Steering: lateral speed follows the stick; bends push riders outward.
     const grip = 1 - Math.min(0.35, r.speed / 260);
-    const targetVx = c.steer * STEER_SPEED * grip;
-    r.vx += (targetVx - r.vx) * Math.min(1, dt * 7);
+    const targetVx = c.steer * STEER_SPEED * r.bike.steer * grip;
+    r.vx += (targetVx - r.vx) * Math.min(1, dt * 7 * r.bike.steer);
     const drift = sample.curve * r.speed * r.speed * DRIFT;
     r.x += (r.vx - drift) * dt;
     r.lean += (Math.max(-1, Math.min(1, (r.vx - drift * 0.4) / STEER_SPEED)) - r.lean) * Math.min(1, dt * 8);
@@ -330,7 +343,8 @@ export class RaceSim {
     const mult = r.weapon === 'club' ? 1.8 : r.weapon === 'chain' ? 1.5 : 1;
     const dmg = (kind === 'kick' ? 15 : 9) * mult;
     target.stamina -= dmg;
-    if (kind === 'kick') target.vx += side * 5;
+    // A kick shoves a light bike much further than a heavy one.
+    if (kind === 'kick') target.vx += (side * 5 * r.bike.mass) / target.bike.mass;
     if (r.isPlayer) target.grudge = Math.min(1, target.grudge + 0.25);
     this.events.push({ type: 'hit', attacker: r.id, target: target.id, kind, weapon: r.weapon });
     if (target.stamina <= 0) {
@@ -347,7 +361,7 @@ export class RaceSim {
     if (r.state !== 'riding') return;
     r.state = 'crashed';
     r.crashTimer = CRASH_TIME;
-    r.damage = Math.min(100, r.damage + damage);
+    r.damage = Math.min(100, r.damage + damage * r.bike.armour);
     r.attack = null;
     r.crash = { x: r.x, s: r.s, vx: r.vx * 0.5 + (this.rng.next() - 0.5) * 6, vs: r.speed * 0.45, spin: 6 + this.rng.next() * 6, t: 0 };
     this.events.push({ type: 'crash', rider: r.id, cause });
@@ -389,10 +403,12 @@ export class RaceSim {
         const b = rs[j]!;
         if (a.state !== 'riding' || b.state !== 'riding') continue;
         if (Math.abs(a.s - b.s) < 2 && Math.abs(a.x - b.x) < 0.9) {
-          const push = (0.9 - Math.abs(a.x - b.x)) / 2;
+          // The lighter machine gets moved more.
+          const push = 0.9 - Math.abs(a.x - b.x);
+          const share = b.bike.mass / (a.bike.mass + b.bike.mass);
           const dir = Math.sign(a.x - b.x) || 1;
-          a.x += dir * push;
-          b.x -= dir * push;
+          a.x += dir * push * share;
+          b.x -= dir * push * (1 - share);
         }
       }
     }

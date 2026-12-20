@@ -2,9 +2,9 @@ import { Audio } from './audio';
 import { Input } from './input/input';
 import { loadAssets } from './render/assets';
 import { View } from './render/view';
-import { RaceSim, TOP_SPEED } from './sim/sim';
+import { BIKES, RaceSim, TOP_SPEED } from './sim/sim';
 import { coastalHighway } from './sim/track';
-import type { SimEvent } from './sim/types';
+import type { BikeKind, SimEvent } from './sim/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -14,7 +14,15 @@ const mobile = input.isTouch || Math.min(screen.width, screen.height) < 600;
 
 const track = coastalHighway();
 let seed = 7;
-let sim = new RaceSim(track, seed);
+const BIKE_ORDER: BikeKind[] = ['super', 'naked', 'tourer'];
+let bikeChoice: BikeKind = 'super';
+try {
+  const saved = localStorage.getItem('racex-bike') as BikeKind | null;
+  if (saved && saved in BIKES) bikeChoice = saved;
+} catch {
+  // Storage can be blocked in embedded pages; the default bike is fine.
+}
+let sim = new RaceSim(track, seed, bikeChoice);
 const audio = new Audio();
 
 type Mode = 'loading' | 'menu' | 'racing' | 'paused' | 'finishing' | 'finished';
@@ -241,6 +249,9 @@ function showResults() {
     sw.style.background = hex(r.color);
     const name = document.createElement('span');
     name.textContent = r.name;
+    const bk = document.createElement('small');
+    bk.textContent = ` ${r.bike.label}`;
+    name.appendChild(bk);
     const t = document.createElement('span');
     t.className = 't';
     t.textContent = r.place ? formatTime(r.finishTime) : r.state === 'wrecked' ? 'wrecked' : `${Math.round(track.finishLine - r.s)} m to go`;
@@ -269,7 +280,7 @@ async function enterFullscreenLandscape() {
 
 function newRace() {
   seed += 1;
-  sim = new RaceSim(track, seed);
+  sim = new RaceSim(track, seed, bikeChoice);
   view.reset(sim);
   buildHud();
   finishDelay = 0;
@@ -290,7 +301,7 @@ async function startGame() {
     applySteerMode(pads || input.steerMode === 'pads');
   }
   void enterFullscreenLandscape();
-  if (started) newRace();
+  if (started || sim.player.bike.kind !== bikeChoice) newRace();
   started = true;
   setTimeout(() => input.recalibrateTilt(), 400);
   // Some browsers and embedded pages never deliver motion data: fall back to pads.
@@ -317,8 +328,73 @@ function raceAgain() {
   setMode('racing');
 }
 
+// ---------- Bike picker ----------
+const BLURBS: Record<BikeKind, string> = {
+  super: 'Fastest flat out. Takes longest to stop.',
+  naked: 'Explodes off the line and darts through traffic. Lower top speed.',
+  tourer: 'Slow to pick up, but heavy, hard to shove and built to survive crashes.',
+};
+const ref = { top: 74, accel: 1.3, steer: 1.25, armour: 0.6, mass: 1.7 };
+function statsOf(kind: BikeKind): [string, number][] {
+  const b = BIKES[kind];
+  return [
+    ['Speed', (b.top - 50) / (ref.top - 50)],
+    ['Accel', b.accel / ref.accel],
+    ['Handling', b.steer / ref.steer],
+    ['Toughness', (ref.armour / b.armour) * 0.6 + (b.mass / ref.mass) * 0.4],
+  ];
+}
+const cards = BIKE_ORDER.map((kind) => {
+  const b = BIKES[kind];
+  const card = document.createElement('button');
+  card.className = 'bike-card';
+  card.setAttribute('role', 'radio');
+  const h = document.createElement('h3');
+  h.textContent = b.label.toUpperCase();
+  const blurb = document.createElement('p');
+  blurb.className = 'blurb';
+  blurb.textContent = BLURBS[kind];
+  card.append(h, blurb);
+  for (const [name, v] of statsOf(kind)) {
+    const row = document.createElement('div');
+    row.className = 'stat';
+    const label = document.createElement('span');
+    label.textContent = name;
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const fill = document.createElement('i');
+    fill.style.width = `${Math.round(Math.max(0.12, Math.min(1, v)) * 100)}%`;
+    bar.appendChild(fill);
+    row.append(label, bar);
+    card.appendChild(row);
+  }
+  card.addEventListener('click', () => chooseBike(kind));
+  $('garage').appendChild(card);
+  return card;
+});
+function markChoice() {
+  cards.forEach((c, i) => c.setAttribute('aria-checked', String(BIKE_ORDER[i] === bikeChoice)));
+}
+function chooseBike(kind: BikeKind) {
+  if (kind === bikeChoice) return;
+  bikeChoice = kind;
+  markChoice();
+  try {
+    localStorage.setItem('racex-bike', kind);
+  } catch {
+    // Not saved; it still applies to this session.
+  }
+  // Swap the bike shown behind the menu straight away.
+  if (mode === 'menu' && view) newRace();
+}
+markChoice();
+
 $('start-btn').addEventListener('click', () => void startGame());
 $('again-btn').addEventListener('click', raceAgain);
+$('garage-btn').addEventListener('click', () => {
+  newRace();
+  setMode('menu');
+});
 $('resume-btn').addEventListener('click', () => setMode('racing'));
 $('restart-btn').addEventListener('click', raceAgain);
 $('pause-btn').addEventListener('click', () => setMode('paused'));
@@ -340,6 +416,10 @@ addEventListener('keydown', (e) => {
     else if (mode === 'paused') setMode('racing');
   }
   if ((e.code === 'Enter' || e.code === 'Space') && mode === 'menu') void startGame();
+  if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'KeyA' || e.code === 'KeyD') && mode === 'menu') {
+    const i = BIKE_ORDER.indexOf(bikeChoice) + (e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1);
+    chooseBike(BIKE_ORDER[(i + BIKE_ORDER.length) % BIKE_ORDER.length]!);
+  }
   if (e.code === 'Enter' && mode === 'finished') raceAgain();
 });
 document.addEventListener('visibilitychange', () => {

@@ -21,6 +21,20 @@ export interface Attack {
   t: number; // seconds since the attack started
 }
 
+export type BikeKind = 'super' | 'naked' | 'tourer';
+
+/** How a machine performs. Speeds in m/s; the rest are multipliers on the base tuning. */
+export interface BikeSpec {
+  kind: BikeKind;
+  label: string;
+  top: number; // top speed, m/s
+  accel: number; // throttle pull
+  brake: number;
+  steer: number; // how quickly it changes line
+  armour: number; // share of crash damage the bike takes
+  mass: number; // how hard it is to shove in bumps and kicks
+}
+
 export interface Rider {
   id: number;
   name: string;
@@ -31,6 +45,7 @@ export interface Rider {
   vx: number;
   speed: number;
   lean: number;
+  bike: BikeSpec;
   stamina: number; // 0..100; at 0 the rider is knocked off
   damage: number; // bike damage 0..100; at 100 the bike is wrecked
   nitro: number; // 0..1 tank
