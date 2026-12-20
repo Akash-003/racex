@@ -95,39 +95,234 @@ const shared = {
   tail: new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff1a1a, emissiveIntensity: 3 }),
 };
 
-function makeWheel(radius: number, width: number, rimColor: THREE.Material) {
-  const g = new THREE.Group();
-  const tyre = new THREE.Mesh(new THREE.TorusGeometry(radius - width * 0.42, width * 0.48, 12, 32), shared.tyre);
-  tyre.rotation.y = Math.PI / 2;
+// ---------- Wheels ----------
+
+function canvas(w: number, h: number) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return { c, g: c.getContext('2d')! };
+}
+
+/** Tyre texture: u runs around the tyre, v across it (sidewall, tread, sidewall). */
+function tyreTexture() {
+  const { c, g } = canvas(1024, 128);
+  g.fillStyle = '#2a2a2d';
+  g.fillRect(0, 0, 1024, 128);
+  // Worn, slightly lighter tread band in the middle
+  g.fillStyle = '#323236';
+  g.fillRect(0, 40, 1024, 48);
+  // Sport-tyre grooves: long sweeping slashes alternating sides
+  g.strokeStyle = '#121214';
+  g.lineWidth = 3;
+  for (let i = 0; i < 24; i++) {
+    const x = i * (1024 / 24);
+    const side = i % 2 ? 1 : -1;
+    g.beginPath();
+    g.moveTo(x, 64 + side * 4);
+    g.quadraticCurveTo(x + 16, 64 + side * 14, x + 30, 64 + side * 22);
+    g.stroke();
+  }
+  // Sidewall lettering (both walls)
+  g.fillStyle = '#4a4a50';
+  g.font = 'bold 15px sans-serif';
+  for (const y of [22, 116]) for (let x = 20; x < 1024; x += 256) g.fillText('RX SPORT  180/55 ZR17', x, y);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Drilled brake rotor: metal ring with holes (alpha) and a dark carrier. */
+function rotorTexture() {
+  const { c, g } = canvas(256, 256);
+  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = '#d8dce2';
+  g.beginPath();
+  g.arc(128, 128, 127, 0, Math.PI * 2);
+  g.arc(128, 128, 84, 0, Math.PI * 2, true);
+  g.fill();
+  // Machined rings
+  g.strokeStyle = 'rgba(120,124,132,0.5)';
+  for (let r = 88; r < 126; r += 4) {
+    g.beginPath();
+    g.arc(128, 128, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  // Drill holes
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2;
+    const r = 96 + (i % 3) * 9;
+    g.beginPath();
+    g.arc(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 3.2, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  // Carrier with bobbins
+  g.fillStyle = '#2b2d33';
+  g.beginPath();
+  g.arc(128, 128, 84, 0, Math.PI * 2);
+  g.arc(128, 128, 30, 0, Math.PI * 2, true);
+  g.fill('evenodd');
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    g.beginPath();
+    g.ellipse(128 + Math.cos(a) * 58, 128 + Math.sin(a) * 58, 16, 9, a, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** What spokes look like spinning fast: a soft smear with the rim lip still crisp. */
+function blurTexture() {
+  const { c, g } = canvas(256, 256);
+  const grad = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+  grad.addColorStop(0, 'rgba(255,255,255,0.0)');
+  grad.addColorStop(0.18, 'rgba(255,255,255,0.55)');
+  grad.addColorStop(0.3, 'rgba(255,255,255,0.32)');
+  grad.addColorStop(0.86, 'rgba(255,255,255,0.3)');
+  grad.addColorStop(0.92, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  // faint streaks
+  g.strokeStyle = 'rgba(0,0,0,0.12)';
+  for (let r = 40; r < 110; r += 7) {
+    g.beginPath();
+    g.arc(128, 128, r, Math.random() * 6, Math.random() * 6 + 2);
+    g.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+let TYRE_TEX: THREE.Texture | null = null;
+let ROTOR_TEX: THREE.Texture | null = null;
+let BLUR_TEX: THREE.Texture | null = null;
+
+export interface Wheel extends THREE.Group {
+  userData: { spin: THREE.Group; spokes: THREE.Material[]; blur: THREE.MeshBasicMaterial; angle: number };
+}
+
+function makeWheel(radius: number, width: number, rimMat: THREE.MeshPhysicalMaterial, rotorSide: number): Wheel {
+  TYRE_TEX ??= tyreTexture();
+  ROTOR_TEX ??= rotorTexture();
+  BLUR_TEX ??= blurTexture();
+  const g = new THREE.Group() as Wheel;
+  const spin = new THREE.Group();
+  g.add(spin);
+  const rimR = radius - width * 0.62; // 17-inch rim inside a ~120 mm tall tyre
+  // Tyre: a lathe profile (radius, axial) with round shoulders, axis along X
+  const hw = width / 2;
+  const prof: THREE.Vector2[] = [];
+  prof.push(new THREE.Vector2(rimR + 0.005, -hw * 0.78));
+  for (let i = 0; i <= 16; i++) {
+    const a = -Math.PI / 2 + (i / 16) * Math.PI; // around the crown
+    const rr = radius - hw * 0.62 + Math.cos(a) * hw * 0.62;
+    prof.push(new THREE.Vector2(rr, Math.sin(a) * hw));
+  }
+  prof.push(new THREE.Vector2(rimR + 0.005, hw * 0.78));
+  const tyreGeo = new THREE.LatheGeometry(prof, 48);
+  tyreGeo.rotateZ(Math.PI / 2);
+  const tyre = new THREE.Mesh(tyreGeo, new THREE.MeshStandardMaterial({ map: TYRE_TEX, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }));
   tyre.castShadow = true;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(radius - width * 0.85, 0.022, 8, 32), rimColor);
-  rim.rotation.y = Math.PI / 2;
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, width * 0.9, 16), shared.brushed);
+  // Rim barrel with lips
+  const rimProf = [
+    new THREE.Vector2(rimR + 0.012, -hw * 0.8),
+    new THREE.Vector2(rimR, -hw * 0.74),
+    new THREE.Vector2(rimR - 0.012, -hw * 0.6),
+    new THREE.Vector2(rimR - 0.012, hw * 0.6),
+    new THREE.Vector2(rimR, hw * 0.74),
+    new THREE.Vector2(rimR + 0.012, hw * 0.8),
+  ];
+  const rimGeo = new THREE.LatheGeometry(rimProf, 48);
+  rimGeo.rotateZ(Math.PI / 2);
+  const rim = new THREE.Mesh(rimGeo, rimMat);
+  // Machined lip: a thin bright ring on each face
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0xd9dde3, metalness: 1, roughness: 0.18 });
+  for (const sx of [-1, 1]) {
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR + 0.006, 0.005, 6, 48), lipMat);
+    lip.rotation.y = Math.PI / 2;
+    lip.position.x = sx * hw * 0.8;
+    spin.add(lip);
+  }
+  // Hub and three split Y spokes, extruded with bevels
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, width * 0.85, 18), new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.9, roughness: 0.3 }));
   hub.rotation.z = Math.PI / 2;
-  g.add(tyre, rim, hub);
-  // Five split spokes
-  const spokeLen = radius - width * 0.85 - 0.05;
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    for (const off of [-0.08, 0.08]) {
-      const sp = new THREE.Mesh(new THREE.BoxGeometry(0.018, spokeLen, 0.03), rimColor);
-      sp.position.set(0, Math.cos(a + off) * (spokeLen / 2 + 0.05), Math.sin(a + off) * (spokeLen / 2 + 0.05));
-      sp.rotation.x = -(a + off);
-      g.add(sp);
+  const spokeMat = rimMat.clone();
+  spokeMat.transparent = true;
+  const spokeShape = new THREE.Shape();
+  spokeShape.moveTo(-0.014, 0.04);
+  spokeShape.lineTo(0.014, 0.04);
+  spokeShape.lineTo(0.009, rimR - 0.006);
+  spokeShape.lineTo(-0.009, rimR - 0.006);
+  spokeShape.closePath();
+  const spokeGeo = new THREE.ExtrudeGeometry(spokeShape, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2 });
+  spokeGeo.translate(0, 0, -0.006);
+  spokeGeo.rotateY(Math.PI / 2); // flat face toward the side of the bike
+  const spokes = new THREE.Group();
+  for (let i = 0; i < 3; i++) {
+    for (const off of [-0.17, 0.17]) {
+      const sp = new THREE.Mesh(spokeGeo, spokeMat);
+      sp.rotation.x = (i / 3) * Math.PI * 2 + off;
+      spokes.add(sp);
     }
   }
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, 0.01, 28), shared.metal);
-  disc.rotation.z = Math.PI / 2;
-  disc.position.x = width * 0.38;
-  g.add(disc);
+  // Brake rotor (drilled, alpha) on one side
+  const rotor = new THREE.Mesh(
+    new THREE.CircleGeometry(radius * 0.6, 40),
+    new THREE.MeshStandardMaterial({ map: ROTOR_TEX, alphaTest: 0.5, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }),
+  );
+  rotor.rotation.y = Math.PI / 2;
+  rotor.position.x = rotorSide * hw * 0.62;
+  spin.add(tyre, rim, hub, spokes, rotor);
+  // Blur discs: faded in at speed, the spokes fade out
+  const blur = new THREE.MeshBasicMaterial({ map: BLUR_TEX, color: (rimMat.color as THREE.Color).clone().multiplyScalar(0.8), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  for (const sx of [-1, 1]) {
+    const d = new THREE.Mesh(new THREE.CircleGeometry(rimR, 40), blur);
+    d.rotation.y = Math.PI / 2;
+    d.position.x = sx * 0.012;
+    g.add(d);
+  }
+  g.userData = { spin, spokes: [spokeMat], blur, angle: 0 };
   return g;
+}
+
+/**
+ * Turn a wheel by its road speed. Past about 7 turns a second the eye can't follow the spokes
+ * (and at 60 fps they would seem to stop or run backwards), so they fade into a blur disc and
+ * the visible turning is held at a rate that still reads as forward.
+ */
+export function spinWheel(w: Wheel, speed: number, radius: number, dt: number) {
+  const rps = speed / (2 * Math.PI * radius);
+  const blurK = THREE.MathUtils.smoothstep(rps, 4, 9);
+  const shown = Math.min(rps, 7.5);
+  w.userData.angle = (w.userData.angle + shown * Math.PI * 2 * dt) % (Math.PI * 2);
+  w.userData.spin.rotation.x = w.userData.angle;
+  w.userData.blur.opacity = blurK * 0.85;
+  for (const m of w.userData.spokes) m.opacity = 1 - blurK * 0.8;
+}
+
+/** Twin-piston caliper clamped over the rotor; it does not turn with the wheel. */
+function caliper(radius: number, x: number, angle: number, at = new THREE.Vector3()) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.06), new THREE.MeshStandardMaterial({ color: 0xc7302a, metalness: 0.4, roughness: 0.35 }));
+  m.position.set(x, at.y + Math.cos(angle) * radius * 0.5, at.z + Math.sin(angle) * radius * 0.5);
+  m.rotation.x = -angle;
+  m.castShadow = true;
+  return m;
 }
 
 export interface SportBike {
   root: THREE.Group; // yaw and position on the road
   lean: THREE.Group; // roll around the contact patch
-  frontWheel: THREE.Group;
-  rearWheel: THREE.Group;
+  frontWheel: Wheel;
+  rearWheel: Wheel;
+  wheelRadius: number;
   fork: THREE.Group; // steers
   materials: BikeMaterials;
   /** Points the rider's hands, seat and feet go to, in lean-group space. */
@@ -142,9 +337,12 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
   root.add(lean);
 
   const R = 0.31;
-  const rearWheel = makeWheel(R, 0.19, accent);
+  const rimMat = new THREE.MeshPhysicalMaterial({ color: 0x1b1c20, metalness: 0.6, roughness: 0.35, clearcoat: 0.6 });
+  if ((accentColor & 0xffffff) !== 0) rimMat.color.setHex(accentColor).multiplyScalar(0.55);
+  const rearWheel = makeWheel(R, 0.19, rimMat, -1);
   rearWheel.position.set(0, R, -0.7);
-  const frontWheel = makeWheel(R - 0.01, 0.13, accent);
+  lean.add(caliper(R, -0.095 * 0.62 - 0.02, -2.2, new THREE.Vector3(0, R, -0.7)));
+  const frontWheel = makeWheel(R - 0.01, 0.13, rimMat, 1);
 
   // Steering assembly: forks raked back ~24°, wheel at the bottom.
   const fork = new THREE.Group();
@@ -155,7 +353,7 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
     tube.position.set(x, -0.39, 0);
     tube.rotation.x = 0;
     fork.add(tube);
-    const slider = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.28, 12), shared.dark);
+    const slider = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.34, 14), new THREE.MeshStandardMaterial({ color: 0xc9a04a, metalness: 0.9, roughness: 0.25 }));
     slider.position.set(x, -0.62, 0);
     fork.add(slider);
   }
@@ -177,6 +375,7 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
   wheelMount.add(frontWheel);
   fork.add(wheelMount);
   frontWheel.position.set(0, 0, 0);
+  wheelMount.add(caliper(R, 0.065 * 0.62 + 0.02, -1.9));
   const fender = panel(smooth([[0.18, 0.06], [0.05, 0.14], [-0.12, 0.12], [-0.2, 0.05], [-0.05, 0.1], [0.1, 0.1]], 24), 0.15, paint, 0.02);
   fender.position.set(0, 0.24, 0.02);
   wheelMount.add(fender);
@@ -185,19 +384,19 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
   // Bodywork: one smooth lofted hull from tail to nose, painted per vertex.
   const hull = loft(
     [
-      { z: -1.08, y0: 0.97, y1: 1.0, w: 0.012, n: 2.4 },
-      { z: -1.0, y0: 0.92, y1: 1.04, w: 0.055, n: 2.6 },
-      { z: -0.8, y0: 0.86, y1: 1.0, w: 0.085, n: 2.8 },
-      { z: -0.55, y0: 0.8, y1: 0.95, w: 0.1, n: 3 },
-      { z: -0.3, y0: 0.74, y1: 0.93, w: 0.12, n: 3 },
-      { z: -0.12, y0: 0.5, y1: 0.97, w: 0.15, n: 3.2, top: 0.85 },
-      { z: 0.05, y0: 0.32, y1: 1.07, w: 0.17, n: 3.2, top: 0.7 },
-      { z: 0.3, y0: 0.28, y1: 1.09, w: 0.18, n: 3.2, top: 0.65 },
-      { z: 0.52, y0: 0.34, y1: 1.04, w: 0.19, n: 3, top: 0.7 },
-      { z: 0.72, y0: 0.46, y1: 1.04, w: 0.19, n: 2.8, top: 0.75 },
-      { z: 0.9, y0: 0.6, y1: 1.0, w: 0.15, n: 2.6, top: 0.8 },
-      { z: 1.02, y0: 0.74, y1: 0.93, w: 0.08, n: 2.4 },
-      { z: 1.1, y0: 0.83, y1: 0.87, w: 0.015, n: 2.2 },
+      { z: -1.1, y0: 1.02, y1: 1.06, w: 0.012, n: 2.4 },
+      { z: -1.02, y0: 0.98, y1: 1.1, w: 0.05, n: 2.6 },
+      { z: -0.82, y0: 0.9, y1: 1.04, w: 0.075, n: 2.8 },
+      { z: -0.58, y0: 0.84, y1: 0.97, w: 0.09, n: 3 },
+      { z: -0.34, y0: 0.8, y1: 0.93, w: 0.11, n: 3 },
+      { z: -0.14, y0: 0.74, y1: 0.99, w: 0.15, n: 3.2, top: 0.8 },
+      { z: 0.05, y0: 0.66, y1: 1.08, w: 0.165, n: 3.2, top: 0.7 },
+      { z: 0.28, y0: 0.5, y1: 1.1, w: 0.17, n: 3.2, top: 0.62 },
+      { z: 0.48, y0: 0.38, y1: 1.06, w: 0.175, n: 3, top: 0.66 },
+      { z: 0.68, y0: 0.42, y1: 1.04, w: 0.17, n: 2.8, top: 0.72 },
+      { z: 0.86, y0: 0.56, y1: 1.0, w: 0.14, n: 2.6, top: 0.8 },
+      { z: 1.0, y0: 0.72, y1: 0.94, w: 0.08, n: 2.4 },
+      { z: 1.1, y0: 0.82, y1: 0.87, w: 0.015, n: 2.2 },
     ],
     () => 0xffffff,
     { rings: 72, around: 36 },
@@ -250,6 +449,95 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
     arm.castShadow = true;
     lean.add(arm);
   }
+  // Twin-spar aluminium frame from the steering head to the swingarm pivot
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x9da3ad, metalness: 0.85, roughness: 0.38 });
+  for (const side of [-1, 1]) {
+    const spar = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(side * 0.06, 0.96, 0.38), new THREE.Vector3(side * 0.172, 0.8, 0.1), new THREE.Vector3(side * 0.165, 0.56, -0.14)]), 16, 0.032, 8, false),
+      frameMat,
+    );
+    spar.castShadow = true;
+    lean.add(spar);
+    const clutch = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 28), new THREE.MeshStandardMaterial({ color: 0x2c2e34, metalness: 0.7, roughness: 0.35 }));
+    clutch.rotation.z = Math.PI / 2;
+    clutch.position.set(side * 0.16, 0.44, 0.04);
+    lean.add(clutch);
+  }
+  // Engine details: finned cylinder block, radiator, header pipes, chain drive, rear shock, pegs.
+  const finMat = new THREE.MeshStandardMaterial({ color: 0x3a3c42, metalness: 0.7, roughness: 0.45 });
+  for (let i = 0; i < 6; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.012, 0.18), finMat);
+    fin.position.set(0, 0.62 + i * 0.028, 0.16);
+    fin.rotation.x = -0.35;
+    lean.add(fin);
+  }
+  const radiator = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.04), new THREE.MeshStandardMaterial({ color: 0x202226, metalness: 0.5, roughness: 0.6 }));
+  radiator.position.set(0, 0.68, 0.36);
+  radiator.rotation.x = -0.25;
+  lean.add(radiator);
+  const headerMat = new THREE.MeshStandardMaterial({ color: 0x8a6a52, metalness: 0.95, roughness: 0.3 }); // heat-tinted steel
+  for (let i = 0; i < 4; i++) {
+    const x = -0.11 + i * 0.073;
+    const path = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(x, 0.6, 0.3),
+      new THREE.Vector3(x * 0.9, 0.42, 0.42),
+      new THREE.Vector3(x * 0.6, 0.22, 0.3),
+      new THREE.Vector3(x * 0.3 + 0.04, 0.2, 0.0),
+      new THREE.Vector3(0.12, 0.3, -0.3),
+    ]);
+    const pipe = new THREE.Mesh(new THREE.TubeGeometry(path, 24, 0.017, 8, false), headerMat);
+    pipe.castShadow = true;
+    lean.add(pipe);
+  }
+  const link = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0.12, 0.3, -0.3), new THREE.Vector3(0.16, 0.5, -0.45), new THREE.Vector3(0.17, 0.6, -0.5)]), 12, 0.03, 10, false), shared.metal);
+  lean.add(link);
+  // Chain: front sprocket by the engine, rear sprocket on the wheel, two runs between
+  const chainMat = new THREE.MeshStandardMaterial({ color: 0x55575d, metalness: 0.9, roughness: 0.5 });
+  const sprocketR = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.012, 32), new THREE.MeshStandardMaterial({ color: 0xb0b4bc, metalness: 1, roughness: 0.3 }));
+  sprocketR.rotation.z = Math.PI / 2;
+  sprocketR.position.set(0.1, R, -0.7);
+  const sprocketF = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.014, 16), chainMat);
+  sprocketF.rotation.z = Math.PI / 2;
+  sprocketF.position.set(0.1, 0.4, -0.08);
+  lean.add(sprocketR, sprocketF);
+  for (const [y0, y1] of [
+    [0.4 + 0.045, R + 0.13],
+    [0.4 - 0.045, R - 0.13],
+  ] as const) {
+    const a = new THREE.Vector3(0.1, y0, -0.08);
+    const b = new THREE.Vector3(0.1, y1, -0.7);
+    const run = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, a.distanceTo(b)), chainMat);
+    run.position.copy(a).add(b).multiplyScalar(0.5);
+    run.lookAt(b);
+    lean.add(run);
+  }
+  // Rear shock: a yellow coil spring over a gold body, under the seat
+  const shockA = new THREE.Vector3(0, 0.82, -0.2);
+  const shockB = new THREE.Vector3(0, 0.45, -0.32);
+  const coilPts: THREE.Vector3[] = [];
+  for (let i = 0; i <= 120; i++) {
+    const t = i / 120;
+    const a = t * Math.PI * 2 * 9;
+    coilPts.push(new THREE.Vector3(Math.cos(a) * 0.035, t * shockA.distanceTo(shockB), Math.sin(a) * 0.035));
+  }
+  const coil = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(coilPts), 240, 0.007, 6, false), new THREE.MeshStandardMaterial({ color: 0xf2c230, metalness: 0.3, roughness: 0.35 }));
+  const shock = new THREE.Group();
+  shock.add(coil);
+  const damper = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, shockA.distanceTo(shockB), 10), shared.metal);
+  damper.position.y = shockA.distanceTo(shockB) / 2;
+  shock.add(damper);
+  shock.position.copy(shockB);
+  shock.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), shockA.clone().sub(shockB).normalize());
+  lean.add(shock);
+  // Rear-set footpegs and levers
+  for (const side of [-1, 1]) {
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.09, 8), shared.brushed);
+    peg.rotation.z = Math.PI / 2;
+    peg.position.set(side * 0.2, 0.5, -0.4);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.12, 0.16), shared.brushed);
+    plate.position.set(side * 0.15, 0.55, -0.42);
+    lean.add(peg, plate);
+  }
   // Under-tail exhaust can
   const can = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.42, 16), shared.metal);
   can.rotation.x = Math.PI / 2 - 0.35;
@@ -283,5 +571,5 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
     pegL: new THREE.Vector3(0.24, 0.5, -0.4),
     pegR: new THREE.Vector3(-0.24, 0.5, -0.4),
   };
-  return { root, lean, frontWheel, rearWheel, fork, materials: { paint, accent }, mounts };
+  return { root, lean, frontWheel, rearWheel, wheelRadius: R, fork, materials: { paint, accent }, mounts };
 }

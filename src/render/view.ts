@@ -8,7 +8,7 @@ import type { RaceSim } from '../sim/sim';
 import { TOP_SPEED } from '../sim/sim';
 import type { Rider } from '../sim/types';
 import type { Assets } from './assets';
-import { buildSportBike, type SportBike } from './bike';
+import { buildSportBike, spinWheel, type SportBike } from './bike';
 import { buildCar, type CarModel } from './cars';
 import { RiderRig, type RiderAction } from './rider';
 import { buildWorld, FOG_COLOR, type World } from './world';
@@ -205,9 +205,8 @@ export class View {
     }
     this.placeOnTrack(bike.root, rs, rx, v.slideYaw);
     bike.lean.rotation.z = r.state === 'crashed' ? r.lean : r.lean * MAX_LEAN;
-    const spin = (r.speed / 0.31) * dt;
-    bike.frontWheel.rotation.x += spin;
-    bike.rearWheel.rotation.x += spin;
+    spinWheel(bike.frontWheel, r.speed, bike.wheelRadius, dt);
+    spinWheel(bike.rearWheel, r.speed, bike.wheelRadius, dt);
     const steer = r.isPlayer ? this.playerSteer : Math.max(-1, Math.min(1, r.vx / 9));
     bike.fork.rotation.y = r.state === 'riding' ? -steer * 0.12 * (1 - Math.min(0.8, r.speed / 60)) : 0;
     bike.root.visible = near || Math.abs(r.s - this.sim.player.s) < 600;

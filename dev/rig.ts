@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { loadAssets } from '../src/render/assets';
 import { buildSportBike } from '../src/render/bike';
 import { RiderRig, type RiderAction } from '../src/render/rider';
 const c = document.getElementById('c') as HTMLCanvasElement;
@@ -8,11 +7,11 @@ const r = new THREE.WebGLRenderer({ canvas: c, antialias: true }); r.setSize(inn
 r.shadowMap.enabled = true;
 const s = new THREE.Scene(); s.background = new THREE.Color(0x9aa4b0);
 const pm = new THREE.PMREMGenerator(r);
-const hdr = await new HDRLoader().loadAsync('/assets/textures/venice_sunset_1k.hdr'); hdr.mapping = THREE.EquirectangularReflectionMapping;
-s.environment = pm.fromEquirectangular(hdr).texture;
+const assets = await loadAssets(() => {});
+s.environment = pm.fromEquirectangular(assets.envHdr).texture;
 const sun = new THREE.DirectionalLight(0xffe0c0, 2.5); sun.position.set(3, 6, 4); sun.castShadow = true; s.add(sun);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: 0x444448 })); ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; s.add(ground);
-const gltf = await new GLTFLoader().loadAsync('/assets/models/Soldier.glb');
+const gltf = assets.rider;
 const q = new URLSearchParams(location.search);
 const view = q.get('view') ?? 'side';
 const actions: RiderAction[] = [{ kind: 'ride' }, { kind: 'punch', side: 1, t: 0.16 }, { kind: 'kick', side: -1, t: 0.16 }, { kind: 'celebrate', t: 1 }];

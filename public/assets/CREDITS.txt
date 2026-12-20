@@ -2,7 +2,7 @@ RaceX asset credits
 
 Rider model: "Soldier" (rigged with Adobe Mixamo), from the three.js examples (MIT licence), recoloured per rider.
 Grass texture and water normal map: three.js examples (MIT licence), resized.
-Engine, impact and skid sounds: Kenney "Starter Kit Racing" (CC0).
+Impact and skid sounds: Kenney "Starter Kit Racing" (CC0). The engine sound is synthesised in code.
 Everything else (bikes, cars, scenery, textures, UI) is generated in code for RaceX.
 Environment lighting: "Spruit Sunrise" HDRI by Greg Zaal, Poly Haven (CC0), shipped as base64 text.
 Road, grass, gravel and rock surfaces: Poly Haven textures asphalt_02, leafy_grass, gravelly_sand, rock_face (CC0).

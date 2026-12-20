@@ -367,7 +367,7 @@ function frame(now: number) {
     }
     for (const e of sim.events.splice(0)) handleEvent(e);
     const p = sim.player;
-    audio.engine(p.speed / TOP_SPEED, sim.time > 0 && mode === 'racing' ? controls.throttle : 0.2, p.nitroOn, p.state !== 'wrecked');
+    audio.engine(p.speed, sim.time > 0 && mode === 'racing' ? controls.throttle : 0.2, p.nitroOn, p.state !== 'wrecked');
     updateHud(dt);
     if (mode === 'finishing') {
       finishDelay -= dt;
