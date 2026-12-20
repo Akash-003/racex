@@ -104,6 +104,11 @@ function updateHud(dt: number) {
   hud.speed.textContent = String(Math.round(p.speed * 3.6));
   hud.speedArc.style.strokeDasharray = `${Math.min(1, p.speed / (TOP_SPEED + 14)) * speedLen} 1000`;
   hud.nitroArc.style.strokeDasharray = `${p.nitro * nitroLen} 1000`;
+  const burning = p.nitroOn && p.state === 'riding';
+  if (burning !== document.body.classList.contains('nitro-on')) {
+    document.body.classList.toggle('nitro-on', burning);
+    if (burning) audio.nitro();
+  }
   hud.stamina.style.width = `${Math.max(0, p.stamina)}%`;
   hud.damage.style.width = `${100 - p.damage}%`;
   hud.weapon.textContent = p.weapon === 'none' ? '' : `ARMED: ${p.weapon.toUpperCase()}`;

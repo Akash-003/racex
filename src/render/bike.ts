@@ -267,7 +267,7 @@ export function wheelBlurTexture() {
 }
 
 export interface Wheel extends THREE.Group {
-  userData: { spin: THREE.Group; spokes: THREE.Material[]; blur: THREE.MeshBasicMaterial; angle: number };
+  userData: { spin: THREE.Group; spokes: THREE.Material[]; blur: THREE.MeshBasicMaterial; angle: number; tyreBlur?: THREE.MeshBasicMaterial };
 }
 
 function makeWheel(radius: number, width: number, rimMat: THREE.MeshPhysicalMaterial, rotorSide: number): Wheel {
@@ -362,10 +362,18 @@ function makeWheel(radius: number, width: number, rimMat: THREE.MeshPhysicalMate
 export function spinWheel(w: Wheel, speed: number, radius: number, dt: number) {
   const rps = speed / (2 * Math.PI * radius);
   const blurK = THREE.MathUtils.smoothstep(rps, 4, 9);
-  // Model wheels have no spoke fade, so keep their visible turn slow enough not to strobe under the blur.
-  const shown = Math.min(rps, w.userData.spokes.length ? 7.5 : 3);
+  const model = !w.userData.spokes.length;
+  // Model wheels turn at true road speed; past a few turns a second their rims and tread
+  // vanish under blur discs, as on video of a real bike, so the strobing never shows.
+  const shown = model ? rps : Math.min(rps, 7.5);
   w.userData.angle = (w.userData.angle + shown * Math.PI * 2 * dt) % (Math.PI * 2);
   w.userData.spin.rotation.x = w.userData.angle;
+  if (model) {
+    const k = THREE.MathUtils.smoothstep(rps, 2.5, 6);
+    w.userData.blur.opacity = k * 0.96;
+    if (w.userData.tyreBlur) w.userData.tyreBlur.opacity = k * 0.75;
+    return;
+  }
   w.userData.blur.opacity = blurK * 0.85;
   for (const m of w.userData.spokes) m.opacity = 1 - blurK * 0.8;
 }
@@ -389,6 +397,8 @@ export interface SportBike {
   materials: BikeMaterials;
   /** Points the rider's hands, seat and feet go to, in lean-group space. */
   mounts: { seat: THREE.Vector3; gripL: THREE.Vector3; gripR: THREE.Vector3; pegL: THREE.Vector3; pegR: THREE.Vector3 };
+  /** Nitro flame at the exhaust outlet, shown while nitro burns. */
+  flame?: THREE.Group;
 }
 
 export type BikeStyle = 'super' | 'naked' | 'tourer';

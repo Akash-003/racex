@@ -185,6 +185,28 @@ export class Audio {
     if (running && load < 0.15 && this.rpm > 6500 && Math.random() < dt * 6) this.pop(0.35 + Math.random() * 0.3);
   }
 
+  /** Nitro kick: a rising whoosh and a couple of exhaust bangs. */
+  nitro() {
+    const ctx = this.ctx;
+    if (!ctx || !this.noise || !this.master) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.4;
+    f.frequency.setValueAtTime(300, t);
+    f.frequency.exponentialRampToValueAtTime(3200, t + 0.5);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random(), 1);
+    this.pop(0.7);
+    setTimeout(() => this.pop(0.5), 90);
+  }
+
   private pop(level: number) {
     const ctx = this.ctx;
     if (!ctx || !this.noise || !this.master) return;

@@ -22,6 +22,7 @@ const CONFIG = {
     drop: /license plate|plate bracket/i,
     dropMat: /^$/,
     paint: /^Paint$/,
+    exhaust: /exhaust barrel|exhaust ring|exhaust mesh/i,
     ratio: 0.09,
   },
   bmw: {
@@ -33,6 +34,7 @@ const CONFIG = {
     drop: /^$/,
     dropMat: /decal_logo|vehicle_badges|x3_b03/i,
     paint: /smallspecmap_PRIMARY$|^plastic\.003$/,
+    exhaust: /bmw_m1krr_exhaust/,
     blank: [/livery_PRIMARY/, [0.02, 0.02, 0.022, 1]],
     ratio: 0.16,
   },
@@ -45,6 +47,7 @@ const CONFIG = {
     drop: /^$/,
     dropMat: /^$/,
     paint: /Carpaint_Red/,
+    exhaust: /SM_Exhaust/,
     blank: [/Tire_Brake/, [0.42, 0.42, 0.44, 1]],
     ratio: 0.5,
   },
@@ -118,6 +121,8 @@ const mul = (a, b) => {
 }
 const cat = new Map();
 const tyre = { F: [], R: [] };
+const exhaustNodes = [];
+const exhaustByName = new Set();
 await doc.transform(uninstance());
 for (const n of root.listNodes()) {
   if (!n.getMesh()) continue;
@@ -125,6 +130,8 @@ for (const n of root.listNodes()) {
   const test = (re) => names.some((s) => re.test(s));
   if (test(cfg.drop)) { n.dispose(); continue; }
   cat.set(n, test(cfg.front) ? 'wheelF' : test(cfg.rear) ? 'wheelR' : 'body');
+  if (test(cfg.exhaust)) exhaustByName.add(n);
+  if (test(cfg.exhaust) || n.getMesh().listPrimitives().some((p) => cfg.exhaust.test(p.getMaterial()?.getName() ?? ''))) exhaustNodes.push(n);
   if (test(cfg.tyreF)) tyre.F.push(n);
   if (test(cfg.tyreR)) tyre.R.push(n);
 }
@@ -180,6 +187,48 @@ for (const [n, g] of cat) {
   groups[g].addChild(n);
 }
 for (const n of scene.listChildren()) if (!Object.values(groups).includes(n)) n.dispose();
+// True axle of each wheel: the tyre's centre and the normal of its plane (the direction
+// its vertices spread least), so the wheel spins without wobbling.
+const axleOf = (nodes) => {
+  const pts = [];
+  for (const n of nodes) {
+    if (!n.getMesh()) continue;
+    for (const p of n.getMesh().listPrimitives()) {
+      const a = p.getAttribute('POSITION'), v = [];
+      for (let i = 0; i < a.getCount(); i++) pts.push(a.getElement(i, v).slice());
+    }
+  }
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const q of pts) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); }
+  const c = lo.map((v, i) => (v + hi[i]) / 2);
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const q of pts) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += (q[i] - c[i]) * (q[j] - c[j]);
+  const tr = C[0][0] + C[1][1] + C[2][2];
+  // Power iteration on (tr*I - C) finds C's smallest-eigenvalue direction.
+  let v = [1, 0, 0];
+  for (let k = 0; k < 60; k++) {
+    const w = [0, 1, 2].map((i) => tr * v[i] - (C[i][0] * v[0] + C[i][1] * v[1] + C[i][2] * v[2]));
+    const l = Math.hypot(...w);
+    v = w.map((x) => x / l);
+  }
+  if (v[0] < 0) v = v.map((x) => -x);
+  return { centre: c, axis: v, radius: (hi[1] - lo[1]) / 2 };
+};
+const axleF = axleOf(tyre.F), axleR = axleOf(tyre.R);
+// Exhaust outlet: the rear end of the exhaust parts' bounds, for the nitro flame.
+// Take the rearmost few centimetres of the exhaust and use their centre and spread.
+const exPts = [];
+for (const n of exhaustNodes) if (n.getMesh()) for (const p of n.getMesh().listPrimitives()) {
+  if (!exhaustByName.has(n) && !cfg.exhaust.test(p.getMaterial()?.getName() ?? '')) continue;
+  const a = p.getAttribute('POSITION'), v = [];
+  for (let i = 0; i < a.getCount(); i++) exPts.push(a.getElement(i, v).slice());
+}
+const zMin = Math.min(...exPts.map((q) => q[2]));
+const tail = exPts.filter((q) => q[2] < zMin + 0.04);
+const tlo = [0, 1, 2].map((i) => Math.min(...tail.map((q) => q[i]))), thi = [0, 1, 2].map((i) => Math.max(...tail.map((q) => q[i])));
+const exhaust = { at: [0, 1, 2].map((i) => (tlo[i] + thi[i]) / 2).map((v, i) => (i === 2 ? zMin : v)), size: Math.max(0.05, Math.min(thi[0] - tlo[0], thi[1] - tlo[1])) };
+console.log('exhaust', JSON.stringify(exhaust));
+console.log('axles', JSON.stringify(axleF), JSON.stringify(axleR));
 const R = ((bf.max[1] - bf.min[1]) / 2) * s;
 const wheelR = ((br.max[1] - br.min[1]) / 2) * s;
 
@@ -218,7 +267,7 @@ for (const [k, v] of Object.entries(resources)) {
   else fs.writeFileSync(path.join(out, k), v);
 }
 delete json.buffers[0].uri;
-json.extras = { wheelRadius: R, wheelRadiusRear: wheelR, wheelbase: WHEELBASE };
+json.extras = { wheelRadius: R, wheelRadiusRear: wheelR, wheelbase: WHEELBASE, axleF, axleR, exhaust };
 fs.writeFileSync(path.join(out, `${name}.json`), JSON.stringify(json));
 const b = getBounds(scene);
 const kb = fs.readdirSync(out).reduce((a, f) => a + fs.statSync(path.join(out, f)).size, 0) / 1024;

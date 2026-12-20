@@ -38,8 +38,58 @@ function wheelFrom(group: THREE.Object3D, lean: THREE.Group, axle: Axle | undefi
     d.position.x = sx * halfWidth;
     w.add(d);
   }
-  w.userData = { spin, spokes: [], blur, angle: 0 };
+  // And a smeared band over each tyre sidewall, so the tread blurs too.
+  const tyreBlur = new THREE.MeshBasicMaterial({ color: 0x0d0d0f, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  for (const sx of [-1, 1]) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(tyreR * 0.74, tyreR * 0.985, 48), tyreBlur);
+    ring.rotation.y = Math.PI / 2;
+    ring.position.x = sx * (halfWidth + 0.012);
+    w.add(ring);
+  }
+  w.userData = { spin, spokes: [], blur, angle: 0, tyreBlur };
   return w;
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+
+let FLAME_GEO: { outer: THREE.BufferGeometry; inner: THREE.BufferGeometry } | null = null;
+const FLAME_MATS = {
+  outer: new THREE.MeshBasicMaterial({ color: 0x2f7dff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+  inner: new THREE.MeshBasicMaterial({ color: 0xbfefff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+  glow: new THREE.SpriteMaterial({ map: glowTexture(), color: 0x4aa8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+};
+/** A blue afterburner cone pointing back from the exhaust outlet; the view flickers its length. */
+function nitroFlame(at: [number, number, number], size: number) {
+  FLAME_GEO ??= {
+    // Base at the origin, tip one unit back along -z.
+    outer: new THREE.ConeGeometry(0.5, 1, 16, 1, true).translate(0, 0.5, 0).rotateX(-Math.PI / 2),
+    inner: new THREE.ConeGeometry(0.28, 0.6, 12, 1, true).translate(0, 0.3, 0).rotateX(-Math.PI / 2),
+  };
+  const g = new THREE.Group();
+  g.position.set(at[0], at[1], at[2] - 0.01);
+  const outer = new THREE.Mesh(FLAME_GEO.outer, FLAME_MATS.outer);
+  const inner = new THREE.Mesh(FLAME_GEO.inner, FLAME_MATS.inner);
+  const glow = new THREE.Sprite(FLAME_MATS.glow);
+  glow.scale.setScalar(size * 3.2);
+  const cones = new THREE.Group();
+  cones.scale.set(size * 1.4, size * 1.4, size * 7);
+  cones.add(outer, inner);
+  g.add(cones, glow);
+  g.visible = false;
+  g.userData.cones = cones;
+  g.userData.size = size;
+  return g;
 }
 
 export function buildModelBike(gltf: GLTF, name: ModelName, color: number, accentColor: number): SportBike {
@@ -77,7 +127,7 @@ export function buildModelBike(gltf: GLTF, name: ModelName, color: number, accen
     }
   });
   const find = (n: string) => model.getObjectByName(n)!;
-  const extras = (gltf.parser.json.extras ?? {}) as { axleF?: Axle; axleR?: Axle };
+  const extras = (gltf.parser.json.extras ?? {}) as { axleF?: Axle; axleR?: Axle; exhaust?: { at: [number, number, number]; size: number } };
   const frontWheel = wheelFrom(find('wheelF'), lean, extras.axleF, 0.065);
   const rearWheel = wheelFrom(find('wheelR'), lean, extras.axleR, 0.09);
   const radius = (gltf.parser.json.extras?.wheelRadius as number | undefined) ?? 0.29;
@@ -88,7 +138,10 @@ export function buildModelBike(gltf: GLTF, name: ModelName, color: number, accen
   const mt = MOUNTS[name];
   const v = (a: [number, number, number], side = 1) => new THREE.Vector3(a[0] * side, a[1], a[2]);
   const materials: BikeMaterials = { paint: paint ?? new THREE.MeshPhysicalMaterial({ color }), accent };
+  const flame = extras.exhaust ? nitroFlame(extras.exhaust.at, Math.min(0.12, extras.exhaust.size)) : undefined;
+  if (flame) lean.add(flame);
   return {
+    flame,
     root,
     lean,
     frontWheel,

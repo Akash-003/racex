@@ -251,6 +251,16 @@ export class View {
     }
     this.placeOnTrack(bike.root, rs, rx, v.slideYaw);
     bike.lean.rotation.z = r.state === 'crashed' ? r.lean : r.lean * MAX_LEAN;
+    if (bike.flame) {
+      const on = r.nitroOn && r.state === 'riding';
+      bike.flame.visible = on;
+      if (on) {
+        const f = 0.75 + Math.random() * 0.5;
+        const cones = bike.flame.userData.cones as THREE.Group;
+        const s = bike.flame.userData.size as number;
+        cones.scale.set(s * 1.4 * (0.9 + Math.random() * 0.2), s * 1.4 * (0.9 + Math.random() * 0.2), s * 7 * f);
+      }
+    }
     spinWheel(bike.frontWheel, r.speed, bike.wheelRadius, dt);
     spinWheel(bike.rearWheel, r.speed, bike.wheelRadius, dt);
     const steer = r.isPlayer ? this.playerSteer : Math.max(-1, Math.min(1, r.vx / 9));
@@ -360,6 +370,11 @@ export class View {
     }
 
     this.camera.position.copy(this.camPos);
+    if (p.nitroOn && this.cameraMode === 'chase') {
+      // A light rumble while the nitro burns
+      this.camera.position.x += (Math.random() - 0.5) * 0.035;
+      this.camera.position.y += (Math.random() - 0.5) * 0.035;
+    }
     if (this.shake > 0) {
       const s = this.shake * 0.22;
       this.camera.position.x += (Math.random() - 0.5) * s;
@@ -368,7 +383,7 @@ export class View {
     }
     this.camera.lookAt(this.camLook);
     if (this.cameraMode === 'chase') this.camera.rotateZ(-p.lean * 0.1);
-    const fov = this.cameraMode === 'chase' ? 60 + speedK * 16 + (p.nitroOn ? 7 : 0) : this.cameraMode === 'attract' ? 46 : 50;
+    const fov = this.cameraMode === 'chase' ? 60 + speedK * 16 + (p.nitroOn ? 14 : 0) : this.cameraMode === 'attract' ? 46 : 50;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
     if (this.cameraMode === 'attract') {
       // Lift the bike into the open space above the menu cards.
@@ -378,7 +393,8 @@ export class View {
     this.camera.updateProjectionMatrix();
 
     const mat = this.speedLines.material as THREE.MeshBasicMaterial;
-    mat.opacity = this.cameraMode === 'chase' ? Math.max(0, (speedK - 0.6) * 0.7) + (p.nitroOn ? 0.25 : 0) : 0;
+    mat.opacity = this.cameraMode === 'chase' ? Math.max(0, (speedK - 0.6) * 0.7) + (p.nitroOn ? 0.55 : 0) : 0;
+    mat.color.setHex(p.nitroOn ? 0x9fdcff : 0xffffff);
     this.speedLines.position.z = (this.speedLines.position.z + p.speed * dt * 0.8) % 30;
 
     // Keep the sun's shadow box centred on the player.

@@ -1,0 +1,13 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+page.on('pageerror', (e) => console.log('pageerror', e.message));
+await page.goto('http://localhost:4173/');
+await page.waitForFunction(() => window.__racex?.mode === 'menu', null, { timeout: 200000 });
+await page.keyboard.press('Enter');
+await page.keyboard.down('ArrowUp');
+await page.waitForTimeout(45000);
+await page.keyboard.down('Space');
+await page.waitForTimeout(4000);
+await page.screenshot({ path: '/tmp/nitro.png' });
+await browser.close();
