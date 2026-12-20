@@ -389,6 +389,23 @@ function chooseBike(kind: BikeKind) {
 }
 markChoice();
 
+// Drag anywhere on the title screen (outside the cards) to turn the bike.
+{
+  const start = $('start');
+  let dragX: number | null = null;
+  start.addEventListener('pointerdown', (e) => {
+    if ((e.target as HTMLElement).closest('button, label, input')) return;
+    dragX = e.clientX;
+  });
+  addEventListener('pointermove', (e) => {
+    if (dragX === null || mode !== 'menu') return;
+    view?.turnShowroom(-(e.clientX - dragX) * 0.012);
+    dragX = e.clientX;
+  });
+  addEventListener('pointerup', () => (dragX = null));
+  addEventListener('pointercancel', () => (dragX = null));
+}
+
 $('start-btn').addEventListener('click', () => void startGame());
 $('again-btn').addEventListener('click', raceAgain);
 $('garage-btn').addEventListener('click', () => {

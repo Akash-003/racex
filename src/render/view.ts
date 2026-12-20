@@ -63,6 +63,7 @@ export class View {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(64, 1, 0.1, 9000);
   private composer: EffectComposer | null = null;
+  private bloom: UnrealBloomPass | null = null;
   private world: World;
   private riders: RiderView[] = [];
   private cars: CarModel[] = [];
@@ -75,6 +76,7 @@ export class View {
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private orbit = 0;
+  private orbitHold = 0; // seconds the turntable waits after a drag
   private tmp = { x: 0, y: 0, z: 0 };
   private tmp2 = { x: 0, y: 0, z: 0 };
   cameraMode: CameraMode = 'attract';
@@ -135,7 +137,8 @@ export class View {
       const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
       this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.4, 1.6));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.4, 1.6);
+      this.composer.addPass(this.bloom);
       this.composer.addPass(new ShaderPass(VignetteShader));
       this.composer.addPass(new OutputPass());
     }
@@ -176,6 +179,12 @@ export class View {
     this.updateCamera(1, true);
   }
 
+  /** Turn the showroom turntable by hand; it resumes spinning shortly after. */
+  turnShowroom(radians: number) {
+    this.orbit += radians;
+    this.orbitHold = 2.5;
+  }
+
   addShake(amount: number) {
     this.shake = Math.min(1.2, this.shake + amount);
   }
@@ -206,7 +215,8 @@ export class View {
     const { bike, rig } = v;
     const i = this.riders.indexOf(v);
     const rs = this.riderS(i);
-    const rx = this.riderX(i);
+    // In the showroom your bike stands on the centre line, clear of roadside plants.
+    const rx = this.cameraMode === 'attract' && r.isPlayer ? 0 : this.riderX(i);
     // State changes
     if (r.state !== v.prevState) {
       if (r.state === 'crashed') {
@@ -233,7 +243,9 @@ export class View {
     spinWheel(bike.rearWheel, r.speed, bike.wheelRadius, dt);
     const steer = r.isPlayer ? this.playerSteer : Math.max(-1, Math.min(1, r.vx / 9));
     bike.fork.rotation.y = r.state === 'riding' ? -steer * 0.12 * (1 - Math.min(0.8, r.speed / 60)) : 0;
-    bike.root.visible = near || Math.abs(r.s - this.sim.player.s) < 600;
+    // The showroom shows only your bike, so the camera can circle it closely.
+    bike.root.visible = this.cameraMode === 'attract' ? r.isPlayer : near || Math.abs(r.s - this.sim.player.s) < 600;
+    rig.root.visible = this.cameraMode !== 'attract';
 
     if (r.state === 'crashed' && r.speed > 4 && near) {
       const p = new THREE.Vector3(0, 0.15, 0);
@@ -316,16 +328,23 @@ export class View {
       const look = track.worldAt(followS + 14, this.camX * 0.85, this.tmp2);
       this.camLook.set(look.x, look.y + 0.9, look.z);
     } else {
-      // Orbit the player: slow for the title screen, a sweep for the finish.
-      this.orbit += dt * (this.cameraMode === 'attract' ? 0.18 : 0.45);
-      const c = track.worldAt(p.s, p.x, this.tmp);
+      const showroom = this.cameraMode === 'attract';
+      // Showroom: a turntable around your bike (drag to turn it). Finish: a sweep around the rider.
+      if (showroom) {
+        this.orbitHold = Math.max(0, this.orbitHold - dt);
+        if (this.orbitHold === 0) this.orbit += dt * 0.42;
+      } else this.orbit += dt * 0.45;
+      const c = track.worldAt(p.s, showroom ? 0 : p.x, this.tmp);
       const heading = track.headingAt(p.s);
       const a = heading + Math.PI * 0.75 + this.orbit;
-      const radius = this.cameraMode === 'attract' ? 6.2 : 7;
-      const target = new THREE.Vector3(c.x + Math.sin(a) * radius, c.y + 1.7, c.z + Math.cos(a) * radius);
-      if (snap) this.camPos.copy(target);
+      const radius = showroom ? 3.9 : 7;
+      const height = showroom ? 1.35 + Math.sin(this.orbit * 0.5) * 0.25 : 1.7;
+      const target = new THREE.Vector3(c.x + Math.sin(a) * radius, c.y + height, c.z + Math.cos(a) * radius);
+      // The turntable follows the angle exactly so a drag feels direct.
+      if (snap || showroom) this.camPos.copy(target);
       else this.camPos.lerp(target, 1 - Math.exp(-dt * 3));
-      this.camLook.set(c.x, c.y + 0.9, c.z);
+      // Aim below the bike so it sits in the upper half, clear of the menu cards.
+      this.camLook.set(c.x, c.y + (showroom ? 0.55 : 0.9), c.z);
     }
 
     this.camera.position.copy(this.camPos);
@@ -337,8 +356,13 @@ export class View {
     }
     this.camera.lookAt(this.camLook);
     if (this.cameraMode === 'chase') this.camera.rotateZ(-p.lean * 0.1);
-    const fov = this.cameraMode === 'chase' ? 60 + speedK * 16 + (p.nitroOn ? 7 : 0) : 50;
+    const fov = this.cameraMode === 'chase' ? 60 + speedK * 16 + (p.nitroOn ? 7 : 0) : this.cameraMode === 'attract' ? 46 : 50;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
+    if (this.cameraMode === 'attract') {
+      // Lift the bike into the open space above the menu cards.
+      const w = innerWidth, h = innerHeight;
+      this.camera.setViewOffset(w, h, 0, h * 0.16, w, h);
+    } else if (this.camera.view?.enabled) this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
 
     const mat = this.speedLines.material as THREE.MeshBasicMaterial;
@@ -360,7 +384,7 @@ export class View {
     sim.riders.forEach((r, i) => this.updateRider(r, this.riders[i]!, dt, Math.abs(r.s - ps) < 160 || r.isPlayer));
     sim.traffic.forEach((c, i) => {
       const m = this.cars[i]!;
-      const visible = c.s > -5000 && Math.abs(c.s - ps) < 1200;
+      const visible = this.cameraMode !== 'attract' && c.s > -5000 && Math.abs(c.s - ps) < 1200;
       m.root.visible = visible;
       if (!visible) return;
       for (const [kind, g] of Object.entries(m.variants)) g.visible = kind === c.kind;
@@ -373,6 +397,8 @@ export class View {
     this.world.update(dt, this.camera);
     this.particles.update(dt);
 
+    // Sea glare blooms into a haze over the close-up showroom shot, so bloom is off there.
+    if (this.bloom) this.bloom.enabled = this.cameraMode !== 'attract';
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     this.adaptResolution(dt);
