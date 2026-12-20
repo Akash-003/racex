@@ -196,3 +196,5 @@ body.touch .desktop-only, body:not(.touch) .touch-only { display: none !importan
   .title .logo.big { font-size: 34px; }
   .tag { font-size: 9px; letter-spacing: 0.25em; }
 }
+.credits { margin: 6px auto 0; max-width: 900px; font-size: 9px; line-height: 1.35; color: rgba(255, 255, 255, 0.45); text-align: center; letter-spacing: 0.02em; }
+@media (max-height: 480px) { .credits { font-size: 7px; margin-top: 2px; } }

@@ -9,6 +9,12 @@ import { TOP_SPEED } from '../sim/sim';
 import type { Rider } from '../sim/types';
 import type { Assets } from './assets';
 import { buildSportBike, spinWheel, type SportBike, type BikeStyle } from './bike';
+import { buildModelBike, type ModelName } from './modelBike';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+/** Which real model each bike class rides. */
+const MODEL_FOR: Record<BikeStyle, ModelName> = { super: 'bmw', naked: 'ducati', tourer: 'triple' };
+let MODELS: Record<ModelName, GLTF> | null = null;
 
 /** The player rides the superbike, which keeps the view over it clear. */
 const PLAYER_LOOK = { style: 'super' as BikeStyle, accent: 0xffffff, rim: 0xc8202a };
@@ -24,6 +30,10 @@ const RIVAL_TRIMS: { accent: number; rim: number }[] = [
 const RACE_NUMBERS = [21, 8, 64, 17, 52, 35];
 function bikeFor(r: Rider): SportBike {
   const trim = r.isPlayer ? PLAYER_LOOK : RIVAL_TRIMS[r.id % RIVAL_TRIMS.length]!;
+  if (MODELS) {
+    const name = MODEL_FOR[r.bike.kind as BikeStyle];
+    return buildModelBike(MODELS[name], name, r.color, trim.accent);
+  }
   return buildSportBike(r.color, trim.accent, r.bike.kind as BikeStyle, trim.rim, RACE_NUMBERS[r.id % RACE_NUMBERS.length]);
 }
 import { buildCar, type CarModel } from './cars';
@@ -98,6 +108,7 @@ export class View {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene.fog = new THREE.Fog(FOG_COLOR, 350, quality.mobile ? 2200 : 3800);
+    MODELS = assets.bikes;
     this.world = buildWorld(sim.track, this.renderer, assets, { shadows: quality.shadows, mobile: quality.mobile });
     this.scene.environment = this.world.envMap;
     this.scene.environmentIntensity = 0.65;

@@ -15,7 +15,12 @@ export interface Assets {
   /** Photo-scanned plants and rocks (Poly Haven, CC0), slimmed for the browser. */
   flora: Record<FloraName, GLTF>;
   impostors: Record<string, Impostor>;
+  /** Real bike models (Sketchfab, credited), slimmed and debranded offline. */
+  bikes: Record<ModelName, GLTF>;
 }
+
+import type { ModelName } from './modelBike';
+const BIKE_MODELS: ModelName[] = ['bmw', 'ducati', 'triple'];
 
 export const FLORA = ['fern_02', 'namaqualand_boulder_04', 'rock_moss_set_01'] as const;
 
@@ -66,7 +71,10 @@ export async function loadAssets(onProgress: (share: number) => void): Promise<A
       );
       return Object.fromEntries(entries) as Record<string, Impostor>;
     });
-  const [rider, grass, waterNormals, envHdr, pbr, flora, impostors] = await Promise.all([
+  const bikesP = Promise.all(BIKE_MODELS.map(async (n) => [n, await loadPacked(gltf, `${base}models/bikes/${n}/`, n)] as const)).then(
+    (e) => Object.fromEntries(e) as Record<ModelName, GLTF>,
+  );
+  const [rider, grass, waterNormals, envHdr, pbr, flora, impostors, bikes] = await Promise.all([
     loadRider(gltf, base + 'models/'),
     tex.loadAsync(base + 'textures/grass.jpg'),
     tex.loadAsync(base + 'textures/water-normals.jpg'),
@@ -74,8 +82,9 @@ export async function loadAssets(onProgress: (share: number) => void): Promise<A
     pbrP,
     floraP,
     impostorsP,
+    bikesP,
   ]);
-  return { rider, grass, waterNormals, envHdr, pbr, flora, impostors };
+  return { rider, grass, waterNormals, envHdr, pbr, flora, impostors, bikes };
 }
 
 /**

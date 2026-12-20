@@ -53,7 +53,7 @@ export class Rng {
 export const BIKES: Record<BikeKind, BikeSpec> = {
   super: { kind: 'super', label: 'Superbike', top: 74, accel: 1.0, brake: 1.0, steer: 0.95, armour: 0.8, mass: 1.0 },
   naked: { kind: 'naked', label: 'Streetfighter', top: 64, accel: 1.3, brake: 1.1, steer: 1.25, armour: 1.0, mass: 0.9 },
-  tourer: { kind: 'tourer', label: 'Tourer', top: 70, accel: 0.88, brake: 0.9, steer: 0.85, armour: 0.6, mass: 1.7 },
+  tourer: { kind: 'tourer', label: 'Roadster', top: 70, accel: 0.88, brake: 0.9, steer: 0.85, armour: 0.6, mass: 1.7 },
 };
 
 const RIVALS: { name: string; color: number; skill: number; aggression: number; weapon: Weapon; bike: BikeKind }[] = [
