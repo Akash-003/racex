@@ -203,3 +203,29 @@ body::after { content: ''; position: fixed; inset: 0; pointer-events: none; opac
 body.nitro-on::after { opacity: 1; animation: nitro-pulse 0.35s ease-in-out infinite alternate; }
 @keyframes nitro-pulse { from { opacity: 0.7; } to { opacity: 1; } }
 body.nitro-on #nitro-arc { stroke: #bff0ff; filter: drop-shadow(0 0 6px #4aa8ff); }
+
+/* Track picker and bank */
+.track-pick { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; background: rgba(8, 9, 13, 0.6); border-left: 3px solid var(--hot); padding: 4px 6px; }
+.trk-arrow { width: 34px; height: 34px; font: 700 24px/1 var(--ui); color: var(--ink); background: rgba(255, 255, 255, 0.08); cursor: pointer; }
+.trk-arrow:hover { background: rgba(255, 255, 255, 0.2); }
+.trk-arrow:focus-visible { outline: 2px solid #fff; }
+.trk-text { display: grid; min-width: 220px; padding: 0 4px; }
+.trk-text b { font-family: var(--display); font-weight: 400; font-size: 18px; letter-spacing: 0.08em; }
+.trk-text small { font-size: 10.5px; letter-spacing: 0.18em; color: var(--dim); }
+.bank { position: absolute; top: max(16px, env(safe-area-inset-top)); right: calc(20px + var(--safe-r, 0px)); display: grid; text-align: right; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); }
+.bank small, .prize small { font-size: 11px; letter-spacing: 0.3em; color: var(--dim); font-weight: 700; }
+.bank b { font-family: var(--display); font-size: 30px; color: #b6ff5c; font-weight: 400; }
+.prize { display: flex; gap: 28px; }
+.prize > div { display: grid; }
+.prize b { font-family: var(--display); font-size: 30px; font-weight: 400; color: #b6ff5c; }
+.prize b.none { color: var(--dim); }
+@media (max-height: 480px) {
+  .track-pick { margin-top: 4px; padding: 2px 4px; gap: 4px; }
+  .trk-arrow { width: 28px; height: 28px; font-size: 20px; }
+  .trk-text { min-width: 170px; }
+  .trk-text b { font-size: 14px; }
+  .trk-text small { font-size: 8.5px; }
+  .bank b { font-size: 22px; }
+  .bank small { font-size: 9px; }
+  .prize b { font-size: 22px; }
+}

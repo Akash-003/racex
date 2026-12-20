@@ -38,7 +38,8 @@ function bikeFor(r: Rider): SportBike {
 }
 import { buildCar, type CarModel } from './cars';
 import { RiderRig, type RiderAction } from './rider';
-import { buildWorld, FOG_COLOR, type World } from './world';
+import { buildWorld, type World } from './world';
+import type { Track } from '../sim/track';
 import { Particles } from './particles';
 
 const MAX_LEAN = 0.72;
@@ -107,14 +108,9 @@ export class View {
     this.renderer.shadowMap.enabled = quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    this.scene.fog = new THREE.Fog(FOG_COLOR, 350, quality.mobile ? 2200 : 3800);
     MODELS = assets.bikes;
-    this.world = buildWorld(sim.track, this.renderer, assets, { shadows: quality.shadows, mobile: quality.mobile });
-    this.scene.environment = this.world.envMap;
-    this.scene.environmentIntensity = 0.65;
-    // Turn the photo so its sun lines up with the scene's sun.
-    this.scene.environmentRotation.y = Math.atan2(this.world.sunDir.z, this.world.sunDir.x);
-    this.scene.add(this.world.group);
+    this.assets = assets;
+    this.world = this.buildScenery(sim.track);
 
     sim.riders.forEach((r) => {
       const bike = bikeFor(r);
@@ -169,7 +165,32 @@ export class View {
   }
 
   /** Swap in a fresh race on the same track (the world and models are reused). */
+  private assets: Assets;
+
+  private buildScenery(track: Track) {
+    const world = buildWorld(track, this.renderer, this.assets, { shadows: this.quality.shadows, mobile: this.quality.mobile });
+    this.scene.fog = new THREE.Fog(world.fogColor, 350, this.quality.mobile ? 2200 : 3800);
+    this.scene.environment = world.envMap;
+    this.scene.environmentIntensity = 0.65;
+    // Turn the photo so its sun lines up with the scene's sun.
+    this.scene.environmentRotation.y = Math.atan2(world.sunDir.z, world.sunDir.x);
+    this.scene.add(world.group);
+    return world;
+  }
+
   reset(sim: RaceSim) {
+    if (sim.track !== this.world.track) {
+      // Another track: throw away the old scenery and build the new one.
+      this.scene.remove(this.world.group);
+      this.world.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh && !(o as THREE.Sprite).isSprite) return;
+        m.geometry?.dispose();
+        for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat?.dispose();
+      });
+      this.world.envMap.dispose();
+      this.world = this.buildScenery(sim.track);
+    }
     this.sim = sim;
     this.prev = new Float64Array(0);
     this.shake = 0;

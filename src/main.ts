@@ -3,7 +3,7 @@ import { Input } from './input/input';
 import { loadAssets } from './render/assets';
 import { View } from './render/view';
 import { BIKES, RaceSim, TOP_SPEED } from './sim/sim';
-import { coastalHighway } from './sim/track';
+import { TRACKS, type Track } from './sim/track';
 import type { BikeKind, SimEvent } from './sim/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,7 +12,33 @@ const input = new Input();
 if (input.isTouch) document.body.classList.add('touch');
 const mobile = input.isTouch || Math.min(screen.width, screen.height) < 600;
 
-const track = coastalHighway();
+const load = (key: string) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // Storage can be blocked in embedded pages.
+  }
+};
+const save = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Not saved; it still applies to this visit.
+  }
+};
+const builtTracks = new Map<string, Track>();
+const trackFor = (i: number) => {
+  const info = TRACKS[i]!;
+  let t = builtTracks.get(info.id);
+  if (!t) builtTracks.set(info.id, (t = info.build()));
+  return t;
+};
+let trackIdx = Math.max(0, TRACKS.findIndex((t) => t.id === (new URLSearchParams(location.search).get('track') ?? load('racex-track'))));
+let track = trackFor(trackIdx);
+/** Prize money per finishing place. Harder tracks pay more. */
+const PRIZES = [1500, 1000, 700, 400, 250, 100];
+const PAY: Record<string, number> = { coast: 1, canyon: 1.3 };
+let cash = Math.max(0, Number(load('racex-cash')) || 0);
 let seed = 7;
 const BIKE_ORDER: BikeKind[] = ['super', 'naked', 'tourer'];
 let bikeChoice: BikeKind = 'super';
@@ -239,11 +265,18 @@ function showResults() {
   const wrecked = p.state === 'wrecked';
   $('finish-kicker').textContent = wrecked ? 'RACE OVER' : p.place <= 3 ? 'QUALIFIED' : 'RACE COMPLETE';
   $('finish-title').textContent = wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
+  const prize = wrecked || !p.place ? 0 : Math.round((PRIZES[p.place - 1] ?? 0) * (PAY[TRACKS[trackIdx]!.id] ?? 1));
+  cash += prize;
+  save('racex-cash', String(cash));
+  showCash();
   $('finish-sub').textContent = wrecked
-    ? 'Your bike is too damaged to go on.'
+    ? 'Your bike is too damaged to go on. No prize money.'
     : p.place <= 3
-      ? 'Prize money and the bike shop arrive in the next update.'
-      : 'Finish in the top 3 to qualify.';
+      ? 'Podium finish! Save up for the bike shop, coming next.'
+      : 'Finish higher for a bigger prize.';
+  $('prize-won').textContent = prize ? `+${money(prize)}` : '$0';
+  $('prize-won').classList.toggle('none', !prize);
+  $('prize-bank').textContent = money(cash);
   sim.standings().forEach((r, i) => {
     const li = document.createElement('li');
     if (r.isPlayer) li.className = 'me';
@@ -265,6 +298,13 @@ function showResults() {
     list.appendChild(li);
   });
   setMode('finished');
+}
+
+function money(n: number) {
+  return '$' + Math.round(n).toLocaleString('en-US');
+}
+function showCash() {
+  $('cash').textContent = money(cash);
 }
 
 function formatTime(t: number) {
@@ -334,6 +374,24 @@ function raceAgain() {
   setMode('racing');
 }
 
+// ---------- Track picker ----------
+function showTrack() {
+  const info = TRACKS[trackIdx]!;
+  $('trk-name').textContent = info.name.toUpperCase();
+  $('trk-info').textContent = `${(track.finishLine / 1000).toFixed(1)} KM · ${info.blurb.toUpperCase()}`;
+}
+function chooseTrack(step: number) {
+  trackIdx = (trackIdx + step + TRACKS.length) % TRACKS.length;
+  track = trackFor(trackIdx);
+  save('racex-track', TRACKS[trackIdx]!.id);
+  showTrack();
+  if (mode === 'menu' && view) newRace();
+}
+$('trk-prev').addEventListener('click', () => chooseTrack(-1));
+$('trk-next').addEventListener('click', () => chooseTrack(1));
+showTrack();
+showCash();
+
 // ---------- Bike picker ----------
 const BLURBS: Record<BikeKind, string> = {
   super: 'Fastest flat out. Takes longest to stop.',
@@ -385,11 +443,7 @@ function chooseBike(kind: BikeKind) {
   if (kind === bikeChoice) return;
   bikeChoice = kind;
   markChoice();
-  try {
-    localStorage.setItem('racex-bike', kind);
-  } catch {
-    // Not saved; it still applies to this session.
-  }
+  save('racex-bike', kind);
   // Swap the bike shown behind the menu straight away.
   if (mode === 'menu' && view) newRace();
 }
@@ -442,6 +496,10 @@ addEventListener('keydown', (e) => {
   if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'KeyA' || e.code === 'KeyD') && mode === 'menu') {
     const i = BIKE_ORDER.indexOf(bikeChoice) + (e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1);
     chooseBike(BIKE_ORDER[(i + BIKE_ORDER.length) % BIKE_ORDER.length]!);
+  }
+  if ((e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'KeyW' || e.code === 'KeyS') && mode === 'menu') {
+    e.preventDefault();
+    chooseTrack(e.code === 'ArrowUp' || e.code === 'KeyW' ? -1 : 1);
   }
   if (e.code === 'Enter' && mode === 'finished') raceAgain();
 });

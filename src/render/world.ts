@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
-import { ROAD_HALF_WIDTH, SHOULDER, Track } from '../sim/track';
+import { ROAD_HALF_WIDTH, SHOULDER, Track, type TrackTheme } from '../sim/track';
 import { Rng } from '../sim/sim';
 import type { Assets, Impostor, PbrSet } from './assets';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -11,10 +11,31 @@ import { checkerTexture, bannerTexture, billboardTexture, asphaltTexture, cloudT
 // palms and pines, guard rails, billboards and the start and finish gantries.
 
 const STEP = 2; // metres between road cross-sections
-export const SUN_ELEVATION = 30; // degrees: mid-morning
-export const SUN_AZIMUTH = 125; // over the sea, lighting the hills
-export const FOG_COLOR = 0xc8d4de;
 const E = ROAD_HALF_WIDTH + SHOULDER;
+
+/** Light and air for each kind of scenery. */
+interface Look {
+  sunElevation: number; // degrees
+  sunAzimuth: number;
+  fog: number;
+  turbidity: number;
+  rayleigh: number;
+  sunColor: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  cloudOpacity: number;
+}
+const LOOKS: Record<TrackTheme, Look> = {
+  // Mid-morning over the sea, lighting the hills.
+  coast: { sunElevation: 30, sunAzimuth: 125, fog: 0xc8d4de, turbidity: 2, rayleigh: 1.1, sunColor: 0xfff0dc, sunIntensity: 2.6, hemiSky: 0xcfe0ff, hemiGround: 0x6a5040, hemiIntensity: 0.6, cloudOpacity: 0.6 },
+  // Late afternoon in the desert: low warm sun raking across the canyon walls.
+  canyon: { sunElevation: 17, sunAzimuth: 70, fog: 0xe3bf98, turbidity: 5, rayleigh: 2.2, sunColor: 0xffcf96, sunIntensity: 2.9, hemiSky: 0xffe2c0, hemiGround: 0xa0603a, hemiIntensity: 1.15, cloudOpacity: 0.35 },
+};
+export const FOG_COLOR = LOOKS.coast.fog;
+/** The scenery being built or shown; landHeight follows it. */
+let THEME: TrackTheme = 'coast';
 
 function hash(x: number, y: number) {
   const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
@@ -39,6 +60,7 @@ function fbm(x: number, y: number) {
 
 /** Height of the land relative to the road. Right: hills rising to mountains. Left: cliff down to the sea. */
 export function landHeight(s: number, x: number) {
+  if (THEME === 'canyon') return canyonHeight(s, x);
   const d = Math.abs(x) - E;
   if (d <= 0) return -0.05;
   if (x > 0) {
@@ -48,6 +70,47 @@ export function landHeight(s: number, x: number) {
   }
   if (d < 5) return -d * 0.1;
   return -0.5 - Math.min(48, (d - 5) * 1.6) * (0.7 + 0.5 * fbm(s / 50, x / 30));
+}
+
+function smoothstep(a: number, b: number, t: number) {
+  const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+}
+
+/** Canyon width on each side: a sandy floor before the wall starts. */
+function canyonFloor(s: number, side: number) {
+  return 5 + 22 * fbm(s / 170, side * 5.3);
+}
+
+/**
+ * Red Canyon: a sandy floor, then steep terraced sandstone walls on both sides,
+ * a mesa top, and taller buttes far away.
+ */
+function canyonHeight(s: number, x: number) {
+  const d = Math.abs(x) - E;
+  if (d <= 0) return -0.05;
+  const side = x > 0 ? 1 : -1;
+  const floor = canyonFloor(s, side);
+  const bump = noise(s / 7, x / 6) * Math.min(0.9, d * 0.12);
+  if (d < floor) return d * 0.03 + bump;
+  const w = d - floor;
+  const wallH = 38 + 70 * fbm(s / 230, side * 9.1);
+  const wallW = 22 + 18 * fbm(s / 80, side * 2.7);
+  const u = Math.min(1, w / wallW);
+  // Ledges: each band rises steeply, then levels out before the next one.
+  const bands = 4;
+  const k = u * bands;
+  const stepped = (Math.floor(k) + smoothstep(0.45, 0.95, k - Math.floor(k))) / bands;
+  let h = floor * 0.03 + wallH * (0.75 * Math.min(1, stepped) + 0.25 * u);
+  h += noise(s / 11, x / 9) * 3 * Math.min(1, w / 4);
+  if (w > wallW) {
+    const far = w - wallW;
+    h += fbm(s / 140, x / 120) * 14 * Math.min(1, far / 40);
+    // Distant buttes poke above the mesa.
+    const b = fbm(s / 420 + 7, x / 260);
+    if (far > 120) h += smoothstep(0.55, 0.7, b) * 120 * Math.min(1, (far - 120) / 160);
+  }
+  return h;
 }
 
 /** A strip following the track through a cross-section profile of (x, y) points. */
@@ -114,8 +177,10 @@ export interface World {
   sky: Sky;
   sun: THREE.DirectionalLight;
   sunDir: THREE.Vector3;
-  water: Water | THREE.Mesh;
+  water: Water | THREE.Mesh | null;
   clouds: THREE.Group;
+  fogColor: number;
+  track: Track;
   envMap: THREE.Texture;
   update(dt: number, camera: THREE.Camera): void;
 }
@@ -125,18 +190,21 @@ let A2C = false;
 
 export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: Assets, opts: { shadows: boolean; mobile: boolean }): World {
   A2C = !opts.mobile;
+  THEME = track.theme;
+  const look = LOOKS[THEME];
+  const canyon = THEME === 'canyon';
   const group = new THREE.Group();
   const rng = new Rng(42);
   const aniso = renderer.capabilities.getMaxAnisotropy();
 
   // Sky and sun
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEVATION), THREE.MathUtils.degToRad(SUN_AZIMUTH));
+  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - look.sunElevation), THREE.MathUtils.degToRad(look.sunAzimuth));
   const makeSky = () => {
     const sky = new Sky();
     sky.scale.setScalar(4500);
     const u = sky.material.uniforms;
-    u.turbidity!.value = 2;
-    u.rayleigh!.value = 1.1;
+    u.turbidity!.value = look.turbidity;
+    u.rayleigh!.value = look.rayleigh;
     u.mieCoefficient!.value = 0.0025;
     u.mieDirectionalG!.value = 0.86;
     u.sunPosition!.value.copy(sunDir);
@@ -149,9 +217,9 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   const envMap = pmrem.fromEquirectangular(assets.envHdr).texture;
   pmrem.dispose();
 
-  const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x6a5040, 0.6);
+  const hemi = new THREE.HemisphereLight(look.hemiSky, look.hemiGround, look.hemiIntensity);
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff0dc, 2.6);
+  const sun = new THREE.DirectionalLight(look.sunColor, look.sunIntensity);
   sun.position.copy(sunDir).multiplyScalar(120);
   if (opts.shadows) {
     sun.castShadow = true;
@@ -179,7 +247,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   road.receiveShadow = true;
   group.add(road);
   // Gravel verges with a kerb lip
-  const gravel = pbrMaterial(assets.pbr.gravel, 7, aniso, { color: 0xd8ccbb });
+  const gravel = pbrMaterial(assets.pbr.gravel, 7, aniso, { color: canyon ? 0xe0b98e : 0xd8ccbb });
   for (const side of [-1, 1]) {
     const xs: [number, number][] =
       side < 0
@@ -198,6 +266,10 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     group.add(g);
   }
 
+  let water: Water | THREE.Mesh | null = null;
+  const waterNormals = assets.waterNormals;
+  if (canyon) buildCanyon(group, track, assets, aniso);
+  else {
   // Terrain
   const grassTex = assets.grass;
   grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
@@ -250,9 +322,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   }
   cx /= track.samples.length;
   cz /= track.samples.length;
-  const waterNormals = assets.waterNormals;
   waterNormals.wrapS = waterNormals.wrapT = THREE.RepeatWrapping;
-  let water: Water | THREE.Mesh;
   if (!opts.mobile) {
     water = new Water(new THREE.PlaneGeometry(14000, 14000), {
       textureWidth: 512,
@@ -308,6 +378,13 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   posts.count = n;
   posts.castShadow = opts.shadows;
   group.add(posts);
+  }
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3(1, 1, 1);
+  const p = { x: 0, y: 0, z: 0 };
+  let n = 0;
 
   // Reflector posts on the hill side
   const markerGeo = new THREE.CylinderGeometry(0.06, 0.07, 1.0, 8);
@@ -329,7 +406,8 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
 
   // Vegetation and rocks
   const detail = opts.mobile ? 0.55 : 1;
-  scatterVegetation(group, track, rng, detail, opts.shadows, assets);
+  if (canyon) scatterDesert(group, track, rng, detail, opts.shadows, assets);
+  else scatterVegetation(group, track, rng, detail, opts.shadows, assets);
 
   // Billboards on the hillside
   const boardTex = [billboardTexture(0), billboardTexture(1), billboardTexture(2)];
@@ -395,7 +473,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   const clouds = new THREE.Group();
   const cloudTex = cloudTexture();
   for (let i = 0; i < 16; i++) {
-    const mat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xffffff, transparent: true, opacity: 0.6, fog: false, depthWrite: false });
+    const mat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xffffff, transparent: true, opacity: look.cloudOpacity, fog: false, depthWrite: false });
     const sp = new THREE.Sprite(mat);
     const a = rng.range(0, Math.PI * 2);
     const d = rng.range(2200, 3400);
@@ -410,10 +488,10 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     sky.position.copy(camera.position);
     clouds.position.copy(camera.position);
     if (water instanceof Water) water.material.uniforms.time!.value += dt * 0.6;
-    else waterNormals.offset.x += dt * 0.004;
+    else if (water) waterNormals.offset.x += dt * 0.004;
   };
 
-  return { group, sky, sun, sunDir, water, clouds, envMap, update };
+  return { group, sky, sun, sunDir, water, clouds, envMap, fogColor: look.fog, track, update };
 }
 
 interface Part {
@@ -645,4 +723,97 @@ function roadMaterial(markings: THREE.Texture, set: PbrSet, aniso: number) {
       );
   };
   return m;
+}
+
+/** Sandstone walls on both sides of the road, coloured in horizontal strata. */
+function buildCanyon(group: THREE.Group, track: Track, assets: Assets, aniso: number) {
+  const tint = new THREE.Color();
+  const sand = new THREE.Color(0xd9b184);
+  const strata = [0xb0553a, 0xc9774a, 0xdcae82, 0x9a4630, 0xc6683f, 0xe4c39c].map((c) => new THREE.Color(c));
+  const scrub = new THREE.Color(0xa58a5c);
+  const color = (s: number, x: number, h: number) => {
+    const side = x > 0 ? 1 : -1;
+    const d = Math.abs(x) - E;
+    if (d < canyonFloor(s, side) + 1) return tint.copy(sand).multiplyScalar(0.92 + 0.16 * fbm(s / 25, x / 9));
+    // Layers stay level across the whole canyon, with a slight wobble.
+    const layer = h * 0.11 + fbm(s / 300, side) * 1.5;
+    const i = Math.floor(layer);
+    const a = strata[((i % strata.length) + strata.length) % strata.length]!;
+    const b = strata[(((i + 1) % strata.length) + strata.length) % strata.length]!;
+    tint.copy(a).lerp(b, smoothstep(0.75, 1, layer - i));
+    tint.multiplyScalar(0.85 + 0.25 * fbm(s / 18, h / 6));
+    // Flat mesa tops collect dust and scrub.
+    if (h > 40 && d > 60) tint.lerp(scrub, 0.25 * fbm(s / 60, x / 60));
+    return tint;
+  };
+  const xsRight = [E, E + 2, E + 4, E + 7, E + 10, E + 14, E + 18, E + 22, E + 26, E + 30, E + 34, E + 38, E + 43, E + 48, E + 54, E + 62, E + 75, E + 95, E + 130, E + 190, E + 280, E + 420, E + 620];
+  const mat = pbrMaterial(assets.pbr.rock, 3.2, aniso, { vertexColors: true, envMapIntensity: 0.45 });
+  for (const side of [1, -1]) {
+    const xs = (side > 0 ? xsRight : [...xsRight].reverse().map((x) => -x)).map((x) => [x, 0] as [number, number]);
+    const wall = new THREE.Mesh(strip(track, xs, { land: true, uv: 'world', step: 3, color }), mat);
+    wall.receiveShadow = true;
+    group.add(wall);
+  }
+}
+
+/** Boulders, dry desert scrub and straw-coloured grass on the canyon floor. */
+function scatterDesert(group: THREE.Group, track: Track, rng: Rng, detail: number, shadows: boolean, assets: Assets) {
+  const p = { x: 0, y: 0, z: 0 };
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const sc = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  const color = new THREE.Color();
+  const { flora, impostors } = assets;
+  const meshes = (gltf: GLTF, names: string[]) => names.map((n) => new Planting(variant(gltf, n)));
+  const baked = (names: string[], tint = 1, segs = 2, cutoff = 0.32) => names.map((n) => new Planting(impostor(impostors[n]!, tint, segs, cutoff)));
+  const bushes = baked(['island_tree_02_LOD0'], 0.85);
+  const grass = baked(['grasspatch'], 1.05, 1, 0.12);
+  const rocks = [
+    ...meshes(flora.namaqualand_boulder_04, ['boulder_04']),
+    ...meshes(flora.rock_moss_set_01, ['rock_moss_set_01_rock01', 'rock_moss_set_01_rock02', 'rock_moss_set_01_rock03', 'rock_moss_set_01_rock04', 'rock_moss_set_01_rock05', 'rock_moss_set_01_rock06']),
+  ];
+  const place = (set: Planting[], k: number, stretch = 1, tilt = 0) => {
+    e.set(rng.range(-tilt, tilt), rng.range(0, 6.28), rng.range(-tilt, tilt));
+    q.setFromEuler(e);
+    sc.set(k, k * stretch, k);
+    m4.compose(v, q, sc);
+    rng.pick(set).add(m4, color);
+  };
+  const spot = (s: number, x: number, sink: number) => {
+    track.worldAt(s, x, p);
+    v.set(p.x, p.y + landHeight(s, x) - sink, p.z);
+  };
+  // Boulders that fell from the walls, heaped near the wall foot.
+  const rockCount = Math.floor((track.length / 3) * detail);
+  for (let i = 0; i < rockCount; i++) {
+    const s = rng.range(30, track.length - 10);
+    const side = rng.next() < 0.5 ? 1 : -1;
+    const fl = canyonFloor(s, side);
+    const d = rng.next() < 0.7 ? fl - 3 + rng.range(0, 8) : rng.range(1, fl);
+    spot(s, side * (E + Math.max(0.8, d)), 0.25);
+    // Warm the grey scans towards sandstone.
+    color.setRGB(1.15, 0.78, 0.6).multiplyScalar(rng.range(0.8, 1.05));
+    place(rocks, rng.range(0.4, d > fl - 4 ? 2.6 : 1.1), rng.range(0.6, 1.1), 0.5);
+  }
+  // Sparse desert scrub: small, dusty and olive.
+  const bushCount = Math.floor((track.length / 9) * detail);
+  for (let i = 0; i < bushCount; i++) {
+    const s = rng.range(30, track.length - 10);
+    const side = rng.next() < 0.5 ? 1 : -1;
+    spot(s, side * (E + 1.5 + rng.range(0, canyonFloor(s, side))), 0.1);
+    color.setRGB(1.0, 0.85, 0.55).multiplyScalar(rng.range(0.75, 0.95));
+    place(bushes, rng.range(0.3, 0.6), rng.range(0.55, 0.8));
+  }
+  // Dry grass tufts along the verges.
+  const grassCount = Math.floor((track.length / 2.2) * detail);
+  for (let i = 0; i < grassCount; i++) {
+    const s = rng.range(30, track.length - 10);
+    const side = rng.next() < 0.5 ? 1 : -1;
+    spot(s, side * (E + 0.6 + Math.pow(rng.next(), 1.4) * canyonFloor(s, side)), 0.03);
+    color.setRGB(1.35, 1.05, 0.55).multiplyScalar(rng.range(0.8, 1.0));
+    place(grass, rng.range(1.0, 1.7), rng.range(0.45, 0.7));
+  }
+  for (const set of [rocks, bushes, grass]) for (const pl of set) pl.build(group, shadows);
 }

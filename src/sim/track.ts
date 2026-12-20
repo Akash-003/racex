@@ -24,8 +24,12 @@ export interface TrackSample {
 /** Metres of road after the finish line. */
 export const FINISH_RUNOFF = 400;
 
+export type TrackTheme = 'coast' | 'canyon';
+
 export class Track {
   readonly samples: TrackSample[] = [];
+  /** Which scenery the renderer builds around this road. */
+  theme: TrackTheme = 'coast';
   readonly length: number;
   /** Where the race ends; the road keeps going past it so riders can slow down. */
   readonly finishLine: number;
@@ -108,3 +112,47 @@ export function coastalHighway(): Track {
   const second = first.slice(1, 13).map((sec) => ({ length: sec.length, curve: -sec.curve * 0.9, hill: -sec.hill * 0.6 }));
   return new Track([...first, ...second, { length: 700, curve: 0, hill: 0 }]);
 }
+
+/** Red Canyon: about 6 km through a desert gorge, tighter bends and bigger climbs. */
+export function redCanyon(): Track {
+  const R = (radius: number) => 1 / radius;
+  const t = new Track([
+    { length: 300, curve: 0, hill: 0 },
+    { length: 220, curve: -R(150), hill: 10 },
+    { length: 160, curve: R(95), hill: 6 },
+    { length: 240, curve: 0, hill: 18 },
+    { length: 180, curve: R(80), hill: -6 },
+    { length: 200, curve: -R(110), hill: -14 },
+    { length: 300, curve: 0, hill: -10 },
+    { length: 260, curve: R(240), hill: 12 },
+    { length: 140, curve: -R(75), hill: 0 },
+    { length: 140, curve: R(75), hill: 0 },
+    { length: 340, curve: 0, hill: 22 },
+    { length: 220, curve: -R(130), hill: -8 },
+    { length: 200, curve: R(160), hill: -16 },
+    { length: 180, curve: -R(90), hill: 4 },
+    { length: 280, curve: 0, hill: -12 },
+    { length: 240, curve: R(120), hill: 8 },
+    { length: 160, curve: -R(85), hill: 6 },
+    { length: 320, curve: 0, hill: -14 },
+    { length: 220, curve: -R(200), hill: 0 },
+    { length: 180, curve: R(100), hill: -6 },
+    { length: 260, curve: 0, hill: 4 },
+    { length: 200, curve: -R(140), hill: 0 },
+    { length: 600, curve: 0, hill: 0 },
+  ]);
+  t.theme = 'canyon';
+  return t;
+}
+
+export interface TrackInfo {
+  id: string;
+  name: string;
+  blurb: string;
+  build: () => Track;
+}
+
+export const TRACKS: TrackInfo[] = [
+  { id: 'coast', name: 'Coastal Highway', blurb: 'Fast sweepers above the sea', build: coastalHighway },
+  { id: 'canyon', name: 'Red Canyon', blurb: 'Tight bends through a desert gorge', build: redCanyon },
+];

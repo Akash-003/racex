@@ -66,8 +66,13 @@
     <div id="start" class="screen title hidden">
       <div class="title-top">
         <div class="logo big">RACE<span>X</span></div>
-        <p class="tag">COASTAL HIGHWAY · 7 KM · 6 RIDERS</p>
+        <div class="track-pick" role="group" aria-label="Choose a track">
+          <button id="trk-prev" class="trk-arrow" aria-label="Previous track">‹</button>
+          <div class="trk-text"><b id="trk-name">COASTAL HIGHWAY</b><small id="trk-info"></small></div>
+          <button id="trk-next" class="trk-arrow" aria-label="Next track">›</button>
+        </div>
       </div>
+      <div class="bank"><small>BANK</small><b id="cash">$0</b></div>
       <p class="spin-hint">DRAG TO TURN THE BIKE</p>
       <div class="title-mid">
         <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
@@ -79,6 +84,7 @@
         <div class="keys desktop-only">
           <span><kbd>↑</kbd><kbd>↓</kbd> throttle / brake</span>
           <span><kbd>←</kbd><kbd>→</kbd> steer · pick bike</span>
+          <span class="menu-key"><kbd>W</kbd><kbd>S</kbd> pick track</span>
           <span><kbd>J</kbd><kbd>L</kbd> punch</span>
           <span><kbd>K</kbd> kick</span>
           <span><kbd>Space</kbd> nitro</span>
@@ -109,6 +115,7 @@
         <p class="kicker" id="finish-kicker">RACE COMPLETE</p>
         <h2 id="finish-title">1ST</h2>
         <p id="finish-sub" class="sub"></p>
+        <div class="prize"><div><small>PRIZE</small><b id="prize-won">$0</b></div><div><small>BANK</small><b id="prize-bank">$0</b></div></div>
         <ol id="results"></ol>
         <button id="again-btn" class="btn primary">RACE AGAIN</button>
         <button id="garage-btn" class="btn">CHANGE BIKE</button>
