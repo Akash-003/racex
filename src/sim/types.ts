@@ -51,14 +51,22 @@ export interface Rider {
   targetX: number;
 }
 
+export type CarKind = 'hatch' | 'sedan' | 'suv' | 'pickup' | 'van' | 'truck' | 'bus';
+
 export interface TrafficCar {
   s: number;
   x: number;
   speed: number; // signed along the track: negative = oncoming
-  kind: 'car' | 'van' | 'truck';
+  kind: CarKind;
   color: number;
   length: number;
   width: number;
+  cruise: number; // preferred speed, m/s
+  targetX: number; // lane it is in or moving to
+  signal: number; // -1 left, 1 right (driver's view), 0 off
+  signalT: number; // seconds of indicating left before it moves over
+  brake: number; // 0..1, for brake lights
+  laneT: number; // seconds until it may think about changing lane again
 }
 
 export type SimEvent =

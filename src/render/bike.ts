@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loft } from './loft';
+import { loft, type Section } from './loft';
 
 // A sport bike built from side-profile extrusions with rounded bevels, so the
 // bodywork reads as curved panels rather than boxes. Units are metres, +z forward.
@@ -329,8 +329,47 @@ export interface SportBike {
   mounts: { seat: THREE.Vector3; gripL: THREE.Vector3; gripR: THREE.Vector3; pegL: THREE.Vector3; pegR: THREE.Vector3 };
 }
 
-export function buildSportBike(color: number, accentColor: number): SportBike {
+export type BikeStyle = 'super' | 'naked' | 'tourer';
+
+const SUPER_HULL: Section[] = [
+      { z: -1.1, y0: 1.02, y1: 1.06, w: 0.012, n: 2.4 },
+      { z: -1.02, y0: 0.98, y1: 1.1, w: 0.05, n: 2.6 },
+      { z: -0.82, y0: 0.9, y1: 1.04, w: 0.075, n: 2.8 },
+      { z: -0.58, y0: 0.84, y1: 0.97, w: 0.09, n: 3 },
+      { z: -0.34, y0: 0.8, y1: 0.93, w: 0.11, n: 3 },
+      { z: -0.14, y0: 0.74, y1: 0.99, w: 0.15, n: 3.2, top: 0.8 },
+      { z: 0.05, y0: 0.66, y1: 1.08, w: 0.165, n: 3.2, top: 0.7 },
+      { z: 0.28, y0: 0.5, y1: 1.1, w: 0.17, n: 3.2, top: 0.62 },
+      { z: 0.48, y0: 0.38, y1: 1.06, w: 0.175, n: 3, top: 0.66 },
+      { z: 0.68, y0: 0.42, y1: 1.04, w: 0.17, n: 2.8, top: 0.72 },
+      { z: 0.86, y0: 0.56, y1: 1.0, w: 0.14, n: 2.6, top: 0.8 },
+      { z: 1.0, y0: 0.72, y1: 0.94, w: 0.08, n: 2.4 },
+      { z: 1.1, y0: 0.82, y1: 0.87, w: 0.015, n: 2.2 },
+    ];
+const HULLS: Record<BikeStyle, Section[]> = {
+  super: SUPER_HULL,
+  // Naked: tank and tail only, the engine and frame on show
+  naked: [
+    ...SUPER_HULL.slice(0, 5),
+    { z: -0.14, y0: 0.8, y1: 1.0, w: 0.14, n: 3.2, top: 0.8 },
+    { z: 0.05, y0: 0.78, y1: 1.1, w: 0.165, n: 3.2, top: 0.72 },
+    { z: 0.28, y0: 0.8, y1: 1.12, w: 0.16, n: 3.2, top: 0.68 },
+    { z: 0.44, y0: 0.86, y1: 1.07, w: 0.11, n: 2.8 },
+    { z: 0.52, y0: 0.93, y1: 1.0, w: 0.02, n: 2.4 },
+  ],
+  // Sport-tourer: fuller fairing, taller and wider
+  tourer: SUPER_HULL.map((sec) => ({ ...sec, w: sec.w * 1.14, y1: sec.y1 + (sec.z > 0.2 && sec.z < 1.0 ? 0.05 : 0) })),
+};
+/** Bar shape per style, in fork space: grip x, bar height, sweep. */
+const BARS: Record<BikeStyle, { x: number; y: number; sweep: number }> = {
+  super: { x: 0.3, y: -0.005, sweep: 0.25 },
+  naked: { x: 0.36, y: 0.1, sweep: 0.06 },
+  tourer: { x: 0.32, y: 0.06, sweep: 0.15 },
+};
+
+export function buildSportBike(color: number, accentColor: number, style: BikeStyle = 'super', rimHex?: number): SportBike {
   const paint = liveryMaterial(color, accentColor);
+  const screenLift = style === 'tourer' ? 0.2 : 0;
   const accent = new THREE.MeshPhysicalMaterial({ color: accentColor, roughness: 0.3, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.1 });
   const root = new THREE.Group();
   const lean = new THREE.Group();
@@ -338,7 +377,7 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
 
   const R = 0.31;
   const rimMat = new THREE.MeshPhysicalMaterial({ color: 0x1b1c20, metalness: 0.6, roughness: 0.35, clearcoat: 0.6 });
-  if ((accentColor & 0xffffff) !== 0) rimMat.color.setHex(accentColor).multiplyScalar(0.55);
+  if (rimHex !== undefined) rimMat.color.setHex(rimHex);
   const rearWheel = makeWheel(R, 0.19, rimMat, -1);
   rearWheel.position.set(0, R, -0.7);
   lean.add(caliper(R, -0.095 * 0.62 - 0.02, -2.2, new THREE.Vector3(0, R, -0.7)));
@@ -357,16 +396,27 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
     slider.position.set(x, -0.62, 0);
     fork.add(slider);
   }
-  // Clip-on bars
+  // Handlebars: low clip-ons, a wide flat bar on the naked bike, in between on the tourer
+  const bars = BARS[style];
   for (const side of [-1, 1]) {
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.26, 8), shared.dark);
-    bar.rotation.z = Math.PI / 2 + side * 0.25;
-    bar.position.set(side * 0.2, 0.02, -0.04);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, bars.x - 0.04, 8), shared.dark);
+    bar.rotation.z = Math.PI / 2 + side * bars.sweep;
+    bar.position.set((side * (bars.x + 0.02)) / 2, bars.y + 0.02, -0.04);
     fork.add(bar);
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.11, 10), shared.seat);
-    grip.rotation.z = Math.PI / 2 + side * 0.25;
-    grip.position.set(side * 0.3, -0.005, -0.05);
+    grip.rotation.z = Math.PI / 2 + side * bars.sweep;
+    grip.position.set(side * bars.x, bars.y, -0.05);
     fork.add(grip);
+  }
+  if (style === 'naked') {
+    // Round headlight and a small fly screen on the forks
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.1, 24), shared.dark);
+    lamp.rotation.x = Math.PI / 2 - 0.42;
+    lamp.position.set(0, -0.12, 0.12);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24), shared.head);
+    lens.position.set(0, -0.12 + 0.02, 0.18);
+    lens.rotation.x = 0.42;
+    fork.add(lamp, lens);
   }
   // The wheel hangs from the fork; keep it upright relative to the bike.
   const wheelMount = new THREE.Group();
@@ -383,21 +433,7 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
 
   // Bodywork: one smooth lofted hull from tail to nose, painted per vertex.
   const hull = loft(
-    [
-      { z: -1.1, y0: 1.02, y1: 1.06, w: 0.012, n: 2.4 },
-      { z: -1.02, y0: 0.98, y1: 1.1, w: 0.05, n: 2.6 },
-      { z: -0.82, y0: 0.9, y1: 1.04, w: 0.075, n: 2.8 },
-      { z: -0.58, y0: 0.84, y1: 0.97, w: 0.09, n: 3 },
-      { z: -0.34, y0: 0.8, y1: 0.93, w: 0.11, n: 3 },
-      { z: -0.14, y0: 0.74, y1: 0.99, w: 0.15, n: 3.2, top: 0.8 },
-      { z: 0.05, y0: 0.66, y1: 1.08, w: 0.165, n: 3.2, top: 0.7 },
-      { z: 0.28, y0: 0.5, y1: 1.1, w: 0.17, n: 3.2, top: 0.62 },
-      { z: 0.48, y0: 0.38, y1: 1.06, w: 0.175, n: 3, top: 0.66 },
-      { z: 0.68, y0: 0.42, y1: 1.04, w: 0.17, n: 2.8, top: 0.72 },
-      { z: 0.86, y0: 0.56, y1: 1.0, w: 0.14, n: 2.6, top: 0.8 },
-      { z: 1.0, y0: 0.72, y1: 0.94, w: 0.08, n: 2.4 },
-      { z: 1.1, y0: 0.82, y1: 0.87, w: 0.015, n: 2.2 },
-    ],
+    HULLS[style],
     () => 0xffffff,
     { rings: 72, around: 36 },
   );
@@ -424,8 +460,8 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
   const screen = new THREE.Mesh(
     loft(
       [
-        { z: 0.56, y0: 1.1, y1: 1.22, w: 0.13, n: 2.2 },
-        { z: 0.7, y0: 1.04, y1: 1.16, w: 0.19, n: 2.2 },
+        { z: 0.56, y0: 1.1, y1: 1.22 + screenLift, w: 0.13 + screenLift * 0.3, n: 2.2 },
+        { z: 0.7, y0: 1.04, y1: 1.16 + screenLift * 0.6, w: 0.19 + screenLift * 0.3, n: 2.2 },
         { z: 0.86, y0: 0.98, y1: 1.06, w: 0.2, n: 2.4 },
       ],
       () => 0x2a3a4c,
@@ -433,7 +469,24 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
     ),
     shared.glassV,
   );
-  lean.add(seat, screen);
+  lean.add(seat);
+  if (style !== 'naked') lean.add(screen);
+  if (style === 'tourer') {
+    // Hard panniers and a top box
+    const caseMat = new THREE.MeshStandardMaterial({ color: 0x1b1c20, roughness: 0.5, metalness: 0.2 });
+    for (const side of [-1, 1]) {
+      const pannier = new THREE.Mesh(
+        loft([{ z: -0.98, y0: 0.6, y1: 0.95, w: 0.12, n: 4 }, { z: -0.92, y0: 0.56, y1: 0.98, w: 0.14, n: 5 }, { z: -0.5, y0: 0.56, y1: 0.98, w: 0.14, n: 5 }, { z: -0.44, y0: 0.6, y1: 0.95, w: 0.12, n: 4 }], () => 0xffffff, { rings: 8, around: 20 }),
+        caseMat,
+      );
+      pannier.position.x = side * 0.27;
+      pannier.castShadow = true;
+      lean.add(pannier);
+    }
+    const topBox = new THREE.Mesh(loft([{ z: -1.12, y0: 1.06, y1: 1.3, w: 0.16, n: 4 }, { z: -0.84, y0: 1.04, y1: 1.34, w: 0.19, n: 4.5 }, { z: -0.72, y0: 1.06, y1: 1.3, w: 0.17, n: 4 }], () => 0xffffff, { rings: 8, around: 20 }), caseMat);
+    topBox.castShadow = true;
+    lean.add(topBox);
+  }
   // Engine, frame and swingarm
   const engine = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.36, 0.46), shared.dark);
   engine.position.set(0, 0.52, 0.02);
@@ -547,7 +600,7 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
   canTip.position.set(0.17, 0.55, -0.83);
   lean.add(can, canTip);
   // Lights
-  for (const x of [-0.09, 0.09]) {
+  for (const x of style === 'naked' ? [] : [-0.09, 0.09]) {
     const h = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), shared.head);
     h.scale.set(1, 0.55, 0.4);
     h.position.set(x * 0.7, 0.86, 1.05);
@@ -560,14 +613,20 @@ export function buildSportBike(color: number, accentColor: number): SportBike {
   for (const side of [-1, 1]) {
     const mirror = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 6), shared.dark);
     mirror.scale.set(1, 0.6, 0.4);
-    mirror.position.set(side * 0.23, 1.08, 0.68);
+    if (style === 'naked') mirror.position.set(side * 0.33, 1.28, 0.36);
+    else mirror.position.set(side * (style === 'tourer' ? 0.27 : 0.23), 1.08, 0.68);
     lean.add(mirror);
   }
 
+  // Grip position in lean space: the fork's bar position turned by the fork rake
+  function gripPos(side: number) {
+    const v = new THREE.Vector3(side * bars.x, bars.y, -0.05).applyAxisAngle(new THREE.Vector3(1, 0, 0), -0.42);
+    return v.add(new THREE.Vector3(0, 1.02, 0.4));
+  }
   const mounts = {
     seat: new THREE.Vector3(0, 0.95, -0.36),
-    gripL: new THREE.Vector3(0.3, 1.0, 0.4),
-    gripR: new THREE.Vector3(-0.3, 1.0, 0.4),
+    gripL: gripPos(1),
+    gripR: gripPos(-1),
     pegL: new THREE.Vector3(0.24, 0.5, -0.4),
     pegR: new THREE.Vector3(-0.24, 0.5, -0.4),
   };

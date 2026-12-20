@@ -8,14 +8,25 @@ import type { RaceSim } from '../sim/sim';
 import { TOP_SPEED } from '../sim/sim';
 import type { Rider } from '../sim/types';
 import type { Assets } from './assets';
-import { buildSportBike, spinWheel, type SportBike } from './bike';
+import { buildSportBike, spinWheel, type SportBike, type BikeStyle } from './bike';
+
+/** The player rides the superbike, which keeps the view over it clear. */
+const PLAYER_LOOK = { style: 'super' as BikeStyle, accent: 0xffffff, rim: 0xc8202a };
+/** Each rival gets a different machine. */
+const BIKE_LOOKS: { style: BikeStyle; accent: number; rim: number }[] = [
+  { style: 'super', accent: 0x111111, rim: 0x16171a },
+  { style: 'naked', accent: 0xf2f2f2, rim: 0xc9a04a },
+  { style: 'tourer', accent: 0x2a2c30, rim: 0x6d727a },
+  { style: 'super', accent: 0xffffff, rim: 0xc8202a },
+  { style: 'naked', accent: 0x111111, rim: 0x16171a },
+  { style: 'super', accent: 0xf0c020, rim: 0xd0d4da },
+];
 import { buildCar, type CarModel } from './cars';
 import { RiderRig, type RiderAction } from './rider';
 import { buildWorld, FOG_COLOR, type World } from './world';
 import { Particles } from './particles';
 
 const MAX_LEAN = 0.72;
-const ACCENTS = [0x111216, 0xf5f5f5, 0x111216, 0xffd23b, 0x111216, 0x111216];
 
 interface RiderView {
   bike: SportBike;
@@ -87,7 +98,8 @@ export class View {
     this.scene.add(this.world.group);
 
     sim.riders.forEach((r, i) => {
-      const bike = buildSportBike(r.color, ACCENTS[i % ACCENTS.length]!);
+      const look = r.isPlayer ? PLAYER_LOOK : BIKE_LOOKS[i % BIKE_LOOKS.length]!;
+      const bike = buildSportBike(r.color, look.accent, look.style, look.rim);
       const rig = new RiderRig(assets.rider, r.color);
       this.scene.add(bike.root);
       rig.mount(bike);
@@ -341,6 +353,7 @@ export class View {
       if (!visible) return;
       for (const [kind, g] of Object.entries(m.variants)) g.visible = kind === c.kind;
       m.setColor(c.color);
+      m.setLights(c.brake, c.signal, Math.floor(this.sim.time * 2.6) % 2 === 0);
       const o = this.sim.riders.length * 4 + i * 2;
       this.placeOnTrack(m.root, this.mix(this.prev[o], c.s), this.mix(this.prev[o + 1], c.x), c.speed < 0 ? Math.PI : 0);
     });

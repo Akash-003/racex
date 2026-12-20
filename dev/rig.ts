@@ -16,7 +16,7 @@ const q = new URLSearchParams(location.search);
 const view = q.get('view') ?? 'side';
 const actions: RiderAction[] = [{ kind: 'ride' }, { kind: 'punch', side: 1, t: 0.16 }, { kind: 'kick', side: -1, t: 0.16 }, { kind: 'celebrate', t: 1 }];
 actions.forEach((a, i) => {
-  const bike = buildSportBike([0xff3b6b, 0x36d6ff, 0xffa53b, 0xf5f5f5][i]!, 0x111111);
+  const bike = buildSportBike([0xff3b6b, 0x36d6ff, 0xffa53b, 0xf5f5f5][i]!, 0x111111, (['super', 'naked', 'tourer', 'super'] as const)[i], [0x16171a, 0xc9a04a, 0x6d727a, 0xc8202a][i]);
   if (view === 'right') bike.root.position.z = (i - 1.5) * 2.6; else if (view === 'one') { if (i) bike.root.visible = false; } else bike.root.position.x = (i - 1.5) * 2.6;
   s.add(bike.root);
   const rig = new RiderRig(gltf, [0xff3b6b, 0x36d6ff, 0xffa53b, 0xf5f5f5][i]!);

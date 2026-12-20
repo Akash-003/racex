@@ -3,6 +3,20 @@ import type { Controls, Rider, SimEvent, TrafficCar, Weapon } from './types';
 import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
 
+import type { CarKind } from './types';
+/** length, width, cruise speed range (m/s) */
+const CAR_DIMS: Record<CarKind, [number, number, number, number]> = {
+  hatch: [4.0, 1.75, 22, 30],
+  sedan: [4.75, 1.82, 23, 31],
+  suv: [4.75, 1.92, 22, 29],
+  pickup: [5.4, 1.95, 21, 28],
+  van: [5.2, 2.0, 20, 26],
+  truck: [9.0, 2.5, 17, 22],
+  bus: [11.0, 2.55, 16, 20],
+};
+const CAR_MIX: CarKind[] = ['hatch', 'hatch', 'hatch', 'sedan', 'sedan', 'sedan', 'sedan', 'suv', 'suv', 'suv', 'pickup', 'pickup', 'van', 'van', 'truck', 'truck', 'bus'];
+const CAR_COLORS = [0xe9e9e6, 0xe9e9e6, 0xb8bcc2, 0xb8bcc2, 0x6c7077, 0x18191c, 0x18191c, 0x1f3352, 0x8e1b1b, 0x5a1420, 0xc8b89a, 0x2f4a3a, 0x3d6ea8];
+
 // Tuning, in metres and seconds.
 export const TOP_SPEED = 70; // ~250 km/h
 const NITRO_BONUS = 14;
@@ -117,18 +131,78 @@ export class RaceSim {
   private spawnCar(s: number): TrafficCar {
     const lane = this.rng.pick(LANES);
     const oncoming = lane < 0;
-    const kind = this.rng.pick(['car', 'car', 'car', 'van', 'truck'] as const);
-    const dims = { car: [4.4, 1.9], van: [5.2, 2.1], truck: [9, 2.5] }[kind];
-    const base = kind === 'truck' ? 18 : 24;
+    const kind = this.rng.pick(CAR_MIX);
+    const [length, width, lo, hi] = CAR_DIMS[kind];
+    const cruise = this.rng.range(lo, hi);
     return {
       s,
       x: lane,
-      speed: (oncoming ? -1 : 1) * this.rng.range(base, base + 8),
+      speed: (oncoming ? -1 : 1) * cruise,
       kind,
-      color: this.rng.pick([0xc9c6be, 0x2b2f3a, 0xc23b3b, 0x3b6ec2, 0xe0b84a, 0x4aa07a, 0x8a8f99]),
-      length: dims[0]!,
-      width: dims[1]!,
+      color: kind === 'bus' ? this.rng.pick([0xe8e4d8, 0xd8b23a, 0x2f6fb0]) : this.rng.pick(CAR_COLORS),
+      length,
+      width,
+      cruise,
+      targetX: lane,
+      signal: 0,
+      signalT: 0,
+      brake: 0,
+      laneT: this.rng.range(2, 8),
     };
+  }
+
+  /** Traffic drives itself: keeps a gap to the car ahead, brakes, and changes lane with a signal. */
+  private driveCar(car: TrafficCar, dt: number) {
+    const dir = Math.sign(car.speed) || 1;
+    let gap = Infinity;
+    let leadSpeed = 0;
+    const blockedIn = (x: number, ahead: number, behind: number) => {
+      for (const o of this.traffic) {
+        if (o === car || o.s < -5000 || Math.sign(o.speed) !== dir) continue;
+        if (Math.abs(o.x - x) > 1.6 && Math.abs(o.targetX - x) > 1.6) continue;
+        const d = (o.s - car.s) * dir;
+        if (d > -behind && d < ahead) return true;
+      }
+      return false;
+    };
+    for (const o of this.traffic) {
+      if (o === car || o.s < -5000 || Math.sign(o.speed) !== dir || Math.abs(o.x - car.x) > 1.6) continue;
+      const d = (o.s - car.s) * dir - (o.length + car.length) / 2;
+      if (d > -1 && d < gap) {
+        gap = d;
+        leadSpeed = Math.abs(o.speed);
+      }
+    }
+    let want = car.cruise;
+    if (gap < 40) want = Math.min(want, leadSpeed + (gap - 10) * 0.45);
+    const v = Math.abs(car.speed);
+    const nv = want < v ? Math.max(want, v - 6 * dt) : Math.min(want, v + 1.8 * dt);
+    car.brake += ((want < v - 0.3 ? 1 : 0) - car.brake) * Math.min(1, dt * 8);
+    car.speed = dir * Math.max(0, nv);
+
+    // Lane changes: overtake a slow car ahead, or now and then just move over.
+    car.laneT -= dt;
+    if (car.signal === 0 && car.laneT <= 0 && Math.abs(car.x - car.targetX) < 0.05) {
+      const other = (dir > 0 ? [1.75, 5.25] : [-1.75, -5.25]).find((l) => Math.abs(l - car.x) > 1);
+      const wants = (gap < 30 && leadSpeed < car.cruise - 2) || this.rng.next() < 0.08;
+      if (other !== undefined && wants && !blockedIn(other, 30, 18)) {
+        car.targetX = other;
+        car.signal = Math.sign(other - car.x) * dir;
+        car.signalT = 1.3;
+      }
+      car.laneT = this.rng.range(3, 9);
+    }
+    if (car.signal !== 0) {
+      car.signalT -= dt;
+      if (car.signalT <= 0) {
+        const step = 1.3 * dt;
+        car.x += Math.max(-step, Math.min(step, car.targetX - car.x));
+        if (Math.abs(car.x - car.targetX) < 0.02) {
+          car.x = car.targetX;
+          car.signal = 0;
+        }
+      }
+    }
   }
 
   step(dt: number, playerControls: Controls) {
@@ -137,6 +211,7 @@ export class RaceSim {
     const player = this.player;
 
     for (const car of this.traffic) {
+      if (car.s > -5000) this.driveCar(car, dt);
       car.s += car.speed * dt;
       const rel = car.s - player.s;
       // Recycle cars that fall well behind or drift too far ahead of the player.
