@@ -370,8 +370,8 @@ export function spinWheel(w: Wheel, speed: number, radius: number, dt: number) {
   w.userData.spin.rotation.x = w.userData.angle;
   if (model) {
     const k = THREE.MathUtils.smoothstep(rps, 2.5, 6);
-    w.userData.blur.opacity = k * 0.96;
-    if (w.userData.tyreBlur) w.userData.tyreBlur.opacity = k * 0.75;
+    w.userData.blur.userData.base = k * 0.96;
+    if (w.userData.tyreBlur) w.userData.tyreBlur.userData.base = k * 0.75;
     return;
   }
   w.userData.blur.opacity = blurK * 0.85;

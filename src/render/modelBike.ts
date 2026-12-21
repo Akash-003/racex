@@ -29,21 +29,36 @@ function wheelFrom(group: THREE.Object3D, lean: THREE.Group, axle: Axle | undefi
   lean.add(w);
   w.updateMatrixWorld(true);
   spin.attach(group);
-  // Spin-blur discs over each side of the rim, faded in at speed (see spinWheel).
+  // Spin-blur discs over each side of the rim, faded in at speed (see spinWheel). They sit just
+  // inside the tyre's sidewall and fade out when seen edge-on (from behind or in front), where a
+  // flat disc would show as a dark line beside the tyre.
   const tyreR = axle ? axle.centre[1] : 0.29;
+  const axis = new THREE.Vector3();
+  const toCam = new THREE.Vector3();
+  const facing = (mesh: THREE.Mesh) => {
+    mesh.onBeforeRender = (_r, _s, camera) => {
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      axis.set(1, 0, 0).transformDirection(w.matrixWorld);
+      mesh.getWorldPosition(toCam);
+      toCam.subVectors(camera.position, toCam).normalize();
+      mat.opacity = ((mat.userData.base as number | undefined) ?? 0) * THREE.MathUtils.smoothstep(Math.abs(axis.dot(toCam)), 0.3, 0.6);
+    };
+  };
   const blur = new THREE.MeshBasicMaterial({ map: wheelBlurTexture(), color: 0x2a2b2e, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   for (const sx of [-1, 1]) {
     const d = new THREE.Mesh(new THREE.CircleGeometry(tyreR * 0.74, 40), blur);
     d.rotation.y = Math.PI / 2;
-    d.position.x = sx * halfWidth;
+    d.position.x = sx * halfWidth * 0.8;
+    facing(d);
     w.add(d);
   }
   // And a smeared band over each tyre sidewall, so the tread blurs too.
   const tyreBlur = new THREE.MeshBasicMaterial({ color: 0x0d0d0f, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   for (const sx of [-1, 1]) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(tyreR * 0.74, tyreR * 0.985, 48), tyreBlur);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(tyreR * 0.74, tyreR * 0.95, 48), tyreBlur);
     ring.rotation.y = Math.PI / 2;
-    ring.position.x = sx * (halfWidth + 0.012);
+    ring.position.x = sx * halfWidth * 0.85;
+    facing(ring);
     w.add(ring);
   }
   w.userData = { spin, spokes: [], blur, angle: 0, tyreBlur };
