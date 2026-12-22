@@ -153,6 +153,8 @@ export class RiderRig {
   constructor(gltf: GLTF, color: number) {
     const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
     this.root = new THREE.Group();
+    // The figure is modelled facing -z; the bikes and every pose here face +z.
+    model.rotation.y += Math.PI;
     this.root.add(model);
     model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
