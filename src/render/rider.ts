@@ -248,7 +248,10 @@ export class RiderRig {
   }
 
   /** Seat the rider on `bike` (the rig is parented to the bike's lean group). */
+  /** How far the rider hangs off, -1 (left) .. 1 (right). */
+  private hang = 0;
   mount(bike: SportBike) {
+    this.hang = 0;
     if (this.root.parent !== bike.lean) bike.lean.add(this.root);
     this.root.position.set(0, bike.mounts.seat.y - this.hipsRest.y + 0.06, bike.mounts.seat.z);
     this.root.rotation.set(0, 0, 0);
@@ -270,13 +273,17 @@ export class RiderRig {
   }
 
   /** Pose on the bike. `tuck` 0..1 is how far forward the rider lies at speed. */
-  poseOnBike(bike: SportBike, action: RiderAction, tuck: number, steer: number, dt: number) {
+  poseOnBike(bike: SportBike, action: RiderAction, tuck: number, steer: number, dt: number, lean01 = 0) {
     this.setMoving('none');
     this.mixer.update(dt);
     this.resetPose();
     for (const [bone, q] of this.grip) bone.quaternion.copy(q);
     const b = this.bones;
     const lean = bike.lean;
+    // Hang off to the inside of the turn (positive = right, which is the bike's -x).
+    this.hang += ((action.kind === 'ride' ? lean01 : lean01 * 0.4) - this.hang) * Math.min(1, dt * 7);
+    const hang = this.hang;
+    this.root.position.x = -hang * 0.13;
     lean.updateMatrixWorld(true);
     const right = _v1.set(1, 0, 0).transformDirection(lean.matrixWorld).clone(); // bike's +x (rider's left)
     const up = new THREE.Vector3(0, 1, 0).transformDirection(lean.matrixWorld);
@@ -295,6 +302,10 @@ export class RiderRig {
     rotateAxisWorld(b.spine1, right, bend * 0.35);
     rotateAxisWorld(b.spine2, right, bend * 0.2);
     rotateAxisWorld(b.spine1, up, twist);
+    // Upper body drops into the turn while the head stays closer to level.
+    rotateAxisWorld(b.spine, fwd, hang * 0.26);
+    rotateAxisWorld(b.neck, fwd, -hang * 0.42);
+    rotateAxisWorld(b.neck, up, -hang * 0.22);
     // Head looks up the road
     rotateAxisWorld(b.neck, right, -bend * 0.55);
     rotateAxisWorld(b.head, right, -bend * 0.25);
@@ -335,8 +346,8 @@ export class RiderRig {
     const elbowPoleR = right.clone().multiplyScalar(-0.6).addScaledVector(up, -1);
     ik(b.armL, b.foreL, b.handL, handL, elbowPoleL, this.len.arm, this.len.fore);
     ik(b.armR, b.foreR, b.handR, handR, elbowPoleR, this.len.arm, this.len.fore);
-    const kneeL = fwd.clone().addScaledVector(right, 0.9);
-    const kneeR = fwd.clone().addScaledVector(right, -0.9);
+    const kneeL = fwd.clone().addScaledVector(right, 0.9 + 1.5 * Math.max(0, -hang)); // inside knee out
+    const kneeR = fwd.clone().addScaledVector(right, -0.9 - 1.5 * Math.max(0, hang));
     ik(b.thighL, b.shinL, b.footL, footL, kneeL, this.len.thigh, this.len.shin);
     ik(b.thighR, b.shinR, b.footR, footR, kneeR, this.len.thigh, this.len.shin);
   }

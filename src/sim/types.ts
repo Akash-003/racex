@@ -47,7 +47,12 @@ export interface Rider {
   x: number;
   vx: number;
   speed: number;
+  /** Sideways push the lean gives, m/s2 (positive = right). */
+  turn: number;
+  /** Roll into the turn, -1 (left) .. 1 (right), as a share of MAX_LEAN. */
   lean: number;
+  /** Where the bike points relative to the road, radians (positive = right). */
+  yaw: number;
   bike: BikeSpec;
   stamina: number; // 0..100; at 0 the rider is knocked off
   damage: number; // bike damage 0..100; at 100 the bike is wrecked

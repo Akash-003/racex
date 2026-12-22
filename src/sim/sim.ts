@@ -25,6 +25,12 @@ const BRAKE = 34;
 const DRAG = 2.5;
 const OFFROAD_TOP = 24;
 const STEER_SPEED = 9; // lateral m/s at full lock
+/** Sideways push at full lean, m/s2. More than a real tyre gives, to suit traffic at these speeds. */
+const TURN_PUSH = 28;
+/** How fast the bike rolls from side to side. */
+const ROLL_RATE = 9;
+const LEAN_GRAVITY = 22;
+export const MAX_LEAN = 0.86; // radians, about 49 degrees
 const DRIFT = 0.17; // how hard bends push riders outward
 const CRASH_TIME = 2.8;
 const COUNTDOWN = 3;
@@ -149,7 +155,9 @@ export class RaceSim {
         x: g.x,
         vx: 0,
         speed: 0,
+        turn: 0,
         lean: 0,
+        yaw: 0,
         bike: tunedBike(BIKES[r.bike], isPlayer ? upgrades : rivalUp),
         stamina: 100,
         damage: 0,
@@ -363,6 +371,8 @@ export class RaceSim {
       r.speed = Math.max(0, r.speed - 18 * dt);
       r.s = Math.min(this.track.length - 20, r.s + r.speed * dt);
       r.lean *= 0.9;
+      r.yaw *= 0.9;
+      r.turn = 0;
       return;
     }
     if (r.state === 'wrecked') return;
@@ -391,15 +401,24 @@ export class RaceSim {
     r.speed -= (BRAKE * r.bike.brake * c.brake + DRAG + (r.speed > top ? 12 : 0)) * dt;
     r.speed = Math.max(0, r.speed);
 
-    // Steering: lateral speed follows the stick; bends push riders outward.
+    // Steering, as on a real bike: the stick tips the bike over, the lean pushes it sideways, and that
+    // swings its heading. To run straight again it has to stand up or lean the other way.
+    // Bends push riders outward.
     const grip = 1 - Math.min(0.35, r.speed / 260);
     // A bike only moves sideways when it is rolling: none at a standstill, full from about 30 km/h.
     const rolling = Math.min(1, r.speed / 8);
-    const targetVx = c.steer * STEER_SPEED * r.bike.steer * grip * rolling;
-    r.vx += (targetVx - r.vx) * Math.min(1, dt * 7 * r.bike.steer);
+    // It can only cut across the road as steeply as it points: slow bikes move sideways slowly.
+    const most = Math.min(STEER_SPEED * r.bike.steer * grip, r.speed * 0.35);
+    const push = TURN_PUSH * r.bike.steer * grip * rolling;
+    const wantTurn = Math.max(-push, Math.min(push, (c.steer * most - r.vx) * 4.5));
+    r.turn += (wantTurn - r.turn) * Math.min(1, dt * ROLL_RATE * r.bike.steer);
+    r.vx += r.turn * dt;
     const drift = sample.curve * r.speed * r.speed * DRIFT;
     r.x += (r.vx - drift) * dt;
-    r.lean += (Math.max(-1, Math.min(1, (r.vx - drift * 0.4) / STEER_SPEED)) - r.lean) * Math.min(1, dt * 8);
+    // Roll that balances the push of steering plus the push of following the bend.
+    const roll = Math.atan((r.turn + sample.curve * r.speed * r.speed) / LEAN_GRAVITY) / MAX_LEAN;
+    r.lean += (Math.max(-1, Math.min(1, roll)) - r.lean) * Math.min(1, dt * 14);
+    r.yaw = Math.atan2(r.vx - drift, Math.max(r.speed, 6));
 
     // Hard edge: rocks and rails beyond the gravel.
     const edge = ROAD_HALF_WIDTH + SHOULDER;
@@ -506,6 +525,8 @@ export class RaceSim {
     r.x = Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, r.x));
     r.vx = 0;
     r.lean = 0;
+    r.turn = 0;
+    r.yaw = 0;
     r.speed = 4;
     r.stamina = Math.max(r.stamina, 55);
     r.invulnerable = 1.5;

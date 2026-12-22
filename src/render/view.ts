@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { RaceSim } from '../sim/sim';
-import { TOP_SPEED } from '../sim/sim';
+import { MAX_LEAN, TOP_SPEED } from '../sim/sim';
 import type { Rider } from '../sim/types';
 import type { Assets } from './assets';
 import { buildSportBike, spinWheel, type SportBike, type BikeStyle } from './bike';
@@ -43,7 +43,6 @@ import type { Track } from '../sim/track';
 import { Particles } from './particles';
 import { SpeedBlur } from './speedBlur';
 
-const MAX_LEAN = 0.72;
 const TYRE_HALF_WIDTH = 0.09;
 
 interface RiderView {
@@ -368,7 +367,7 @@ export class View {
       if (r.state === 'crashed') {
         rig.detach(this.scene);
         v.slideYawSpeed = (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 2);
-        v.slideYaw = 0;
+        v.slideYaw = -r.yaw; // slide on from the way the bike was pointing
       }
       if (v.prevState === 'crashed' && r.state === 'riding') {
         v.slideYaw = 0;
@@ -384,7 +383,8 @@ export class View {
       v.slideYawSpeed *= Math.exp(-2 * dt);
       v.slideYaw += v.slideYawSpeed * dt;
     }
-    this.placeOnTrack(bike.root, rs, rx, v.slideYaw);
+    // Upright, the bike points where it is going; the turn is a touch exaggerated to read from behind.
+    this.placeOnTrack(bike.root, rs, rx, down ? v.slideYaw : -r.yaw * 1.25);
     if (down) v.roll += ((r.lean >= 0 ? v.rest.left : -v.rest.right) - v.roll) * Math.min(1, dt * 7);
     else v.roll = r.lean * MAX_LEAN;
     const lean = v.roll;
@@ -461,7 +461,7 @@ export class View {
       v.finishT += dt;
       action = { kind: 'celebrate', t: v.finishT };
     } else if (r.attack) action = { kind: r.attack.kind, side: r.attack.side, t: r.attack.t };
-    rig.poseOnBike(bike, action, Math.min(1, r.speed / TOP_SPEED), steer, dt);
+    rig.poseOnBike(bike, action, Math.min(1, r.speed / TOP_SPEED), steer, dt, r.state === 'riding' ? r.lean : 0);
   }
 
   // Render interpolation: the sim steps at a fixed 60 Hz while screens refresh at other rates,
@@ -486,6 +486,7 @@ export class View {
   private crashS(i: number) { return this.mix(this.prev[i * 4 + 2], this.sim.riders[i]!.crash.s); }
   private crashX(i: number) { return this.mix(this.prev[i * 4 + 3], this.sim.riders[i]!.crash.x); }
 
+  private camTurn = 0;
   private updateCamera(dt: number, snap = false) {
     const p = this.sim.player;
     const track = this.sim.track;
@@ -503,7 +504,9 @@ export class View {
       const target = new THREE.Vector3(cam.x, cam.y + 2.35 + speedK * 0.15, cam.z);
       // Locked to the player along the road; sideways and height are already smoothed via camX.
       this.camPos.copy(target);
-      const look = track.worldAt(followS + 14, this.camX * 0.85, this.tmp2);
+      // Look a little into the turn, as the rider does.
+      this.camTurn += ((p.state === 'riding' ? p.yaw * 5 + p.lean * 0.5 : 0) - this.camTurn) * (snap ? 1 : 1 - Math.exp(-dt * 4));
+      const look = track.worldAt(followS + 14, this.camX * 0.85 + this.camTurn, this.tmp2);
       this.camLook.set(look.x, look.y + 0.9, look.z);
     } else {
       const showroom = this.cameraMode === 'attract';
@@ -538,7 +541,7 @@ export class View {
       this.shake = Math.max(0, this.shake - dt * 2.5);
     }
     this.camera.lookAt(this.camLook);
-    if (this.cameraMode === 'chase') this.camera.rotateZ(-p.lean * 0.1);
+    if (this.cameraMode === 'chase') this.camera.rotateZ(-p.lean * 0.12);
     const fov = this.cameraMode === 'chase' ? 60 + speedK * 16 + (p.nitroOn ? 14 : 0) : this.cameraMode === 'attract' ? 46 : 50;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
     if (this.cameraMode === 'attract') {
