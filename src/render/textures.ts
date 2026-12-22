@@ -104,58 +104,47 @@ export function checkerTexture() {
 
 export function bannerTexture(label: string) {
   const { c, g } = canvas(1024, 96);
-  const grad = g.createLinearGradient(0, 0, 1024, 0);
-  grad.addColorStop(0, '#ff2d63');
-  grad.addColorStop(1, '#ff9b2d');
-  g.fillStyle = grad;
+  g.fillStyle = '#0c0d0f';
   g.fillRect(0, 0, 1024, 96);
-  g.fillStyle = 'rgba(0,0,0,0.25)';
-  for (let x = -96; x < 1024; x += 48) {
-    g.beginPath();
-    g.moveTo(x, 96);
-    g.lineTo(x + 24, 96);
-    g.lineTo(x + 72, 0);
-    g.lineTo(x + 48, 0);
-    g.fill();
-  }
-  g.fillStyle = '#fff';
-  g.font = 'italic 900 64px "Russo One", "Arial Black", sans-serif';
-  g.textAlign = 'center';
+  g.fillStyle = '#e10f21';
+  g.fillRect(0, 88, 1024, 8);
+  g.fillStyle = '#f2f3f4';
+  g.font = '600 62px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
   g.textBaseline = 'middle';
-  g.fillText(`${label}  ·  RACEX  ·  ${label}`, 512, 52);
+  g.letterSpacing = '14px';
+  g.textAlign = 'center';
+  g.fillText(label, 512, 46);
+  g.font = '600 34px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+  g.letterSpacing = '8px';
+  g.fillText('RACEX', 130, 46);
+  g.fillText('RACEX', 894, 46);
   return tex(c);
 }
 
 const ADS = [
-  { bg: ['#101826', '#25406b'], title: 'VOLT', sub: 'ENERGY DRINK', accent: '#36d6ff' },
-  { bg: ['#2a0d1a', '#7a1838'], title: 'RACEX', sub: 'COASTAL HIGHWAY RUN', accent: '#ffb03b' },
+  { bg: ['#101826', '#25406b'], title: 'VOLT', sub: 'ENERGY DRINK', accent: '#9cc7e6' },
+  { bg: ['#111214', '#1c1e22'], title: 'RACEX', sub: 'COASTAL HIGHWAY RUN', accent: '#e10f21' },
   { bg: ['#16210f', '#3f6a1f'], title: 'GRIP+', sub: 'TYRES FOR THE BRAVE', accent: '#c8ff4d' },
 ];
 
 export function billboardTexture(i: number) {
   const ad = ADS[i % ADS.length]!;
   const { c, g } = canvas(1024, 480);
-  const grad = g.createLinearGradient(0, 0, 1024, 480);
+  const grad = g.createLinearGradient(0, 0, 0, 480);
   grad.addColorStop(0, ad.bg[0]!);
   grad.addColorStop(1, ad.bg[1]!);
   g.fillStyle = grad;
   g.fillRect(0, 0, 1024, 480);
+  g.fillStyle = '#f2f3f4';
+  g.font = '700 230px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+  g.textBaseline = 'alphabetic';
+  g.letterSpacing = '6px';
+  g.fillText(ad.title, 60, 290);
   g.fillStyle = ad.accent;
-  g.globalAlpha = 0.9;
-  g.beginPath();
-  g.moveTo(640, 0);
-  g.lineTo(1024, 0);
-  g.lineTo(1024, 480);
-  g.lineTo(460, 480);
-  g.fill();
-  g.globalAlpha = 1;
-  g.fillStyle = '#fff';
-  g.font = 'italic 900 190px "Russo One", "Arial Black", sans-serif';
-  g.textBaseline = 'middle';
-  g.fillText(ad.title, 60, 200);
-  g.font = 'bold 46px "Chakra Petch", Arial, sans-serif';
-  g.fillStyle = ad.accent;
-  g.fillText(ad.sub, 66, 360);
+  g.fillRect(64, 330, 72, 8);
+  g.font = '500 50px "Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+  g.letterSpacing = '6px';
+  g.fillText(ad.sub, 64, 408);
   return tex(c);
 }
 

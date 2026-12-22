@@ -111,7 +111,18 @@ const VignetteShader = {
   uniforms: { tDiffuse: { value: null }, amount: { value: 0.35 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader:
-    'uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); vec2 d = vUv - 0.5; float v = 1.0 - dot(d, d) * amount * 2.2; gl_FragColor = vec4(c.rgb * v, c.a); }',
+    `uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 d = vUv - 0.5;
+      vec3 col = c.rgb * (1.0 - dot(d, d) * amount * 2.2);
+      // Film-like grade: a little less colour, deeper contrast, cool shadows and warm highlights.
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(lum), col, 0.84);
+      col = 0.3 * pow(max(col, 0.0) / 0.3, vec3(1.12));
+      col *= mix(vec3(0.93, 0.99, 1.08), vec3(1.03, 1.0, 0.95), smoothstep(0.02, 0.5, lum));
+      gl_FragColor = vec4(col, c.a);
+    }`,
 };
 
 export class View {

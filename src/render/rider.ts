@@ -72,7 +72,7 @@ function leathers(src: THREE.MeshStandardMaterial, color: number) {
   mat.clearcoat = 0.2;
   mat.clearcoatRoughness = 0.45;
   mat.envMapIntensity = 0.5;
-  const uTeam = { value: new THREE.Color(color) };
+  const uTeam = { value: new THREE.Color(color).multiplyScalar(0.72) };
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTeam = uTeam;
     sh.vertexShader = sh.vertexShader
@@ -139,6 +139,38 @@ export type RiderAction =
   | { kind: 'run' }
   | { kind: 'celebrate'; t: number };
 
+/**
+ * Part of a full-face helmet: a round crown that stays wide down to the jaw, with the chin bar
+ * pushed forward. `a` runs around the head (0 is the front), `y` from the crown (1) down.
+ */
+function helmetPatch(r: number, a0: number, a1: number, y0: number, y1: number) {
+  const cols = Math.max(6, Math.ceil(Math.abs(a1 - a0) * 9));
+  const rows = Math.max(4, Math.ceil(Math.abs(y0 - y1) * 22));
+  const pos: number[] = [];
+  const index: number[] = [];
+  const t0 = Math.acos(y0);
+  const t1 = Math.acos(y1);
+  for (let i = 0; i <= rows; i++) {
+    const y = Math.cos(t0 + ((t1 - t0) * i) / rows);
+    const wide = y > 0 ? Math.sqrt(1 - y * y) : Math.cbrt(1 + y * y * y);
+    for (let k = 0; k <= cols; k++) {
+      const a = a0 + ((a1 - a0) * k) / cols;
+      const front = Math.max(0, Math.cos(a));
+      const chin = 0.17 * front ** 3 * Math.exp(-(((y + 0.5) / 0.3) ** 2));
+      pos.push(Math.sin(a) * wide * 0.88 * r, y * r, (Math.cos(a) * wide * 1.06 + chin) * r);
+      if (i < rows && k < cols) {
+        const p = i * (cols + 1) + k;
+        index.push(p, p + cols + 1, p + 1, p + 1, p + cols + 1, p + cols + 2);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
 export class RiderRig {
   readonly root: THREE.Group;
   private bones: Bones;
@@ -149,6 +181,8 @@ export class RiderRig {
   private idleAction: THREE.AnimationAction;
   private moving: 'none' | 'run' | 'idle' = 'none';
   private hipsRest = new THREE.Vector3();
+  /** Finger joints closed around the bars. */
+  private grip: [THREE.Bone, THREE.Quaternion][] = [];
 
   constructor(gltf: GLTF, color: number) {
     const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
@@ -201,6 +235,22 @@ export class RiderRig {
     this.len = { arm: dist(b.armL, b.foreL), fore: dist(b.foreL, b.handL), thigh: dist(b.thighL, b.shinL), shin: dist(b.shinL, b.footL) };
     b.hips.getWorldPosition(this.hipsRest);
     this.addHelmet(color);
+    const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+    for (const [side, sign] of [['Left', -1], ['Right', 1]] as const) {
+      const across = at(find(`${side}HandIndex1`)).sub(at(find(`${side}HandPinky1`))).normalize();
+      for (const finger of ['Index', 'Middle', 'Ring', 'Pinky'])
+        for (const joint of [1, 2, 3]) {
+          // Fingertips that move nothing are not bones in this model.
+          let bone: THREE.Bone | undefined;
+          model.traverse((o) => {
+            if ((o as THREE.Bone).isBone && o.name.endsWith(`${side}Hand${finger}${joint}`)) bone = o as THREE.Bone;
+          });
+          if (!bone) continue;
+          const inv = bone.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+          const axis = across.clone().applyQuaternion(inv);
+          this.grip.push([bone, new THREE.Quaternion().setFromAxisAngle(axis, sign * 1.15).multiply(bone.quaternion)]);
+        }
+    }
 
     this.mixer = new THREE.AnimationMixer(model);
     const run = gltf.animations.find((a) => /run/i.test(a.name))!;
@@ -216,37 +266,28 @@ export class RiderRig {
     const tp = top ? top.getWorldPosition(new THREE.Vector3()) : hp.clone().add(new THREE.Vector3(0, 0.2, 0));
     const headLen = hp.distanceTo(tp);
     const helmet = new THREE.Group();
-    const shellMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.3, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03 });
-    const r = headLen * 0.5;
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(r, 40, 28), shellMat);
-    shell.scale.set(0.93, 0.98, 1.1);
-    // White racing stripe over the crown
-    const stripeMat = new THREE.MeshPhysicalMaterial({ color: 0x111214, roughness: 0.35, clearcoat: 1 });
-    const stripe = new THREE.Group();
-    for (const phi of [Math.PI / 2, -Math.PI / 2]) {
-      const band = new THREE.Mesh(new THREE.SphereGeometry(r * 1.006, 40, 28, phi - 0.17, 0.34, 0, Math.PI * (phi > 0 ? 0.2 : 0.62)), stripeMat);
-      band.scale.copy(shell.scale);
-      stripe.add(band);
+    const shellMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color).multiplyScalar(0.82), metalness: 0.2, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.04 });
+    const r = headLen * 0.52;
+    const dark = new THREE.MeshPhysicalMaterial({ color: 0x0d0e10, roughness: 0.45, clearcoat: 0.6 });
+    const smoke = new THREE.MeshPhysicalMaterial({ color: 0x07090c, metalness: 0.85, roughness: 0.07, clearcoat: 1 });
+    const add = (mat: THREE.Material, a0: number, a1: number, y0: number, y1: number, scale = 1) => {
+      const m = new THREE.Mesh(helmetPatch(r * scale, a0, a1, y0, y1), mat);
+      m.castShadow = scale === 1;
+      helmet.add(m);
+    };
+    add(shellMat, -Math.PI, Math.PI, 1, -0.86);
+    add(dark, -1.3, 1.3, 0.47, -0.2, 1.006); // visor seal
+    add(smoke, -1.22, 1.22, 0.42, -0.15, 1.018); // visor
+    add(dark, -Math.PI, Math.PI, -0.72, -0.87, 1.008); // neck roll
+    add(dark, -0.3, 0.3, -0.42, -0.55, 1.01); // chin vent
+    for (const side of [-1, 1]) {
+      add(dark, side * 0.42 - 0.13, side * 0.42 + 0.13, 0.72, 0.6, 1.01); // brow vents
+      add(dark, Math.PI * side - side * 0.34, Math.PI * side - side * 0.22, 0.9, -0.55, 1.006); // twin rear stripes
     }
-    const visor = new THREE.Mesh(
-      new THREE.SphereGeometry(r * 1.02, 40, 20, Math.PI / 2 - 0.95, 1.9, Math.PI * 0.36, Math.PI * 0.22),
-      new THREE.MeshPhysicalMaterial({ color: 0x0c1218, metalness: 1, roughness: 0.04, clearcoat: 1, iridescence: 0.8, iridescenceIOR: 1.6 }),
-    );
-    visor.scale.copy(shell.scale);
-    const chin = new THREE.Mesh(new THREE.SphereGeometry(r * 0.72, 24, 16), shellMat);
-    chin.scale.set(1.05, 0.7, 1.0);
-    chin.position.set(0, -r * 0.62, r * 0.42);
-    for (const m of [shell, visor, chin]) m.castShadow = true;
-    // Small rear spoiler and a white lower trim
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(r * 0.9, r * 0.1, r * 0.35), stripeMat);
-    spoiler.position.set(0, r * 0.45, -r * 1.0);
-    spoiler.rotation.x = -0.5;
-    const trimMat = new THREE.MeshPhysicalMaterial({ color: 0xf0f0f0, roughness: 0.3, clearcoat: 1 });
-    const trim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.86, r * 0.06, 8, 40), trimMat);
-    trim.rotation.x = Math.PI / 2 + 0.35;
-    trim.position.set(0, -r * 0.5, -r * 0.05);
-    trim.scale.set(1, 1.2, 1);
-    helmet.add(shell, stripe, visor, chin, spoiler, trim);
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(r * 0.8, r * 0.07, r * 0.36), dark);
+    spoiler.position.set(0, r * 0.5, -r * 0.98);
+    spoiler.rotation.x = -0.45;
+    helmet.add(spoiler);
     // Place in world space around the skull, then express that relative to the head bone.
     const world = new THREE.Matrix4().compose(
       hp.clone().lerp(tp, 0.55).add(new THREE.Vector3(0, 0, headLen * 0.05)),
@@ -290,6 +331,7 @@ export class RiderRig {
     this.setMoving('none');
     this.mixer.update(dt);
     this.resetPose();
+    for (const [bone, q] of this.grip) bone.quaternion.copy(q);
     const b = this.bones;
     const lean = bike.lean;
     lean.updateMatrixWorld(true);

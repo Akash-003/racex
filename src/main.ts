@@ -110,11 +110,11 @@ function buildHud() {
     el.className = 'plate hidden';
     const name = document.createElement('span');
     name.textContent = r.name.toUpperCase();
-    name.style.color = hex(r.color);
     const tag = document.createElement('em');
     const bar = document.createElement('div');
     bar.className = 'bar';
     const fill = document.createElement('i');
+    fill.style.background = hex(r.color);
     bar.appendChild(fill);
     el.append(name, tag, bar);
     hud.plates.appendChild(el);
@@ -124,9 +124,9 @@ function buildHud() {
 buildHud();
 
 let toastTimer = 0;
-function toast(text: string, color = '#ff2d63') {
+function toast(text: string, color = '#f2f3f4') {
   hud.toastText.textContent = text;
-  hud.toast.style.borderLeftColor = color;
+  hud.toast.style.setProperty('--tone', color);
   hud.toast.classList.add('show');
   toastTimer = 1.5;
 }
@@ -200,7 +200,7 @@ function updateHud(dt: number) {
     if (lastCount !== 0) {
       audio.beep(true);
       lastCount = 0;
-      hud.countdown.textContent = 'GO!';
+      hud.countdown.textContent = 'GO';
       hud.countdown.classList.remove('pop');
       void hud.countdown.offsetWidth;
       hud.countdown.classList.add('go', 'pop');
@@ -233,33 +233,33 @@ function handleEvent(e: SimEvent) {
         audio.crash();
         view.addShake(1.2);
         navigator.vibrate?.([60, 40, 80]);
-        toast(e.cause === 'knockdown' ? 'KNOCKED OFF!' : 'WIPEOUT!');
+        toast(e.cause === 'knockdown' ? 'KNOCKED OFF' : 'CRASHED');
       } else if (Math.abs(sim.riders[e.rider]!.s - p.s) < 30) {
         audio.crash();
-        if (e.cause === 'knockdown') toast(`${sim.riders[e.rider]!.name.toUpperCase()} IS DOWN!`, '#b6ff5c');
+        if (e.cause === 'knockdown') toast(`${sim.riders[e.rider]!.name.toUpperCase()} IS DOWN`);
       }
       break;
     case 'weapon':
-      if (e.rider === p.id) toast(`YOU TOOK THE ${e.weapon.toUpperCase()}!`, '#ffa52d');
+      if (e.rider === p.id) toast(`YOU TOOK THE ${e.weapon.toUpperCase()}`);
       break;
     case 'finish':
       if (e.rider === p.id) {
-        toast(e.place <= 3 ? `${ordinal(e.place)} PLACE!` : `FINISHED ${ordinal(e.place)}`, e.place <= 3 ? '#b6ff5c' : '#36d6ff');
+        toast(e.place <= 3 ? `${ordinal(e.place)} PLACE` : `FINISHED ${ordinal(e.place)}`);
         view.celebrate();
         finishDelay = 4;
         setMode('finishing');
       }
       break;
     case 'cop':
-      if (e.phase === 'chase') toast('POLICE! OUTRUN THEM', '#4d8bff');
-      else if (e.phase === 'lost') toast('YOU LOST THE POLICE', '#b6ff5c');
+      if (e.phase === 'chase') toast('POLICE: OUTRUN THEM', '#4d8bff');
+      else if (e.phase === 'lost') toast('YOU LOST THE POLICE');
       else {
         lastFine = Math.min(cash, Math.max(300, Math.round(cash * 0.1)));
         cash -= lastFine;
         save('racex-cash', String(cash));
         showCash();
         audio.crash();
-        toast('BUSTED!', '#4d8bff');
+        toast('BUSTED', '#4d8bff');
         finishDelay = 2.5;
         setMode('finishing');
       }
@@ -285,7 +285,7 @@ function setMode(m: Mode) {
   mode = m;
   // A focused button must not also react to the keys that drive the next screen.
   (document.activeElement as HTMLElement | null)?.blur();
-  show('loading', m === 'loading');
+  $('loading').classList.toggle('gone', m !== 'loading');
   show('start', m === 'menu');
   show('shop', m === 'shop');
   show('settings', m === 'settings');
@@ -317,7 +317,7 @@ function showResults() {
     : wrecked
     ? 'Your bike is too damaged to go on. No prize money.'
     : p.place <= 3
-      ? 'Podium finish! Spend it in the bike shop.'
+      ? 'Podium finish. Spend it in the bike shop.'
       : 'Finish higher for a bigger prize.';
   $('prize-won').textContent = prize ? `+${money(prize)}` : '$0';
   $('prize-won').classList.toggle('none', !prize);
@@ -401,7 +401,7 @@ async function startGame() {
     setTimeout(() => {
       if (!input.tiltAvailable) {
         applySteerMode(true);
-        toast('TILT UNAVAILABLE · USING PADS', '#36d6ff');
+        toast('TILT UNAVAILABLE · USING PADS');
       }
     }, 1500);
   }
@@ -493,7 +493,7 @@ $('shop-done').addEventListener('click', closeShop);
 function showTrack() {
   const info = TRACKS[trackIdx]!;
   $('trk-name').textContent = info.name.toUpperCase();
-  $('trk-info').textContent = `${(track.finishLine / 1000).toFixed(1)} KM · ${info.blurb.toUpperCase()}`;
+  $('trk-info').textContent = `${(track.finishLine / 1000).toFixed(1)} km · ${info.blurb}`;
 }
 function chooseTrack(step: number) {
   trackIdx = (trackIdx + step + TRACKS.length) % TRACKS.length;
@@ -774,18 +774,43 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
+const TIPS = [
+  'Unarmed? Knock down a rival who carries a weapon and it becomes yours.',
+  'Crash with the police close behind and your race is over.',
+  'Every finish pays. Hard races pay the most.',
+  'Save your nitro for the straights. It refills as you ride.',
+  'The Roadster takes hits that put lighter bikes down.',
+  'Parts from the bike shop stay on the bike you bought them for.',
+];
 async function boot() {
   setMode('loading');
   const bar = $('loadbar');
+  const info = TRACKS[trackIdx]!;
+  $('keyart').style.backgroundImage = `url(./assets/ui/${info.id}.jpg)`;
+  $('load-track').textContent = info.name;
+  let tip = Math.floor(Math.random() * TIPS.length);
+  const nextTip = () => ($('loadtext').textContent = TIPS[tip++ % TIPS.length]!);
+  nextTip();
+  const tips = setInterval(nextTip, 5000);
+  const progress = (share: number) => {
+    bar.style.transform = `scaleX(${share})`;
+    $('loadpct').textContent = String(Math.round(share * 100));
+  };
   try {
-    const assets = await loadAssets((share) => (bar.style.width = `${Math.round(share * 90)}%`));
+    const assets = await loadAssets((share) => progress(share * 0.9));
+    // Trackside signs are drawn with the menu font, so give it a moment to arrive.
+    await Promise.race([document.fonts.load('600 40px "Barlow Condensed"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => undefined);
     view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
     view.setGraphics(graphics);
-    bar.style.width = '100%';
+    // Draw once behind the loading screen, so it lifts onto a finished picture.
+    view.render(0);
+    progress(1);
     setMode('menu');
     last = performance.now();
     requestAnimationFrame(frame);
+    clearInterval(tips);
   } catch (err) {
+    clearInterval(tips);
     $('loadtext').textContent = 'Could not load the game. Check your connection and reload.';
     console.error(err);
   }

@@ -91,11 +91,11 @@ export const DIFFICULTY: Record<Difficulty, { label: string; blurb: string; pace
 };
 
 const RIVALS: { name: string; color: number; skill: number; aggression: number; weapon: Weapon; bike: BikeKind }[] = [
-  { name: 'Vex', color: 0xff3b6b, skill: 0.97, aggression: 0.8, weapon: 'chain', bike: 'super' },
-  { name: 'Juno', color: 0x36d6ff, skill: 0.97, aggression: 0.3, weapon: 'none', bike: 'naked' },
-  { name: 'Brick', color: 0xffa53b, skill: 0.94, aggression: 0.95, weapon: 'club', bike: 'tourer' },
-  { name: 'Sable', color: 0xa86bff, skill: 0.95, aggression: 0.5, weapon: 'none', bike: 'naked' },
-  { name: 'Ozzy', color: 0x7dff6b, skill: 0.88, aggression: 0.6, weapon: 'none', bike: 'super' },
+  { name: 'Vex', color: 0xb0142c, skill: 0.97, aggression: 0.8, weapon: 'chain', bike: 'super' },
+  { name: 'Juno', color: 0x1f6fa8, skill: 0.97, aggression: 0.3, weapon: 'none', bike: 'naked' },
+  { name: 'Brick', color: 0xc4601c, skill: 0.94, aggression: 0.95, weapon: 'club', bike: 'tourer' },
+  { name: 'Sable', color: 0x55408a, skill: 0.95, aggression: 0.5, weapon: 'none', bike: 'naked' },
+  { name: 'Ozzy', color: 0x2f7d4a, skill: 0.88, aggression: 0.6, weapon: 'none', bike: 'super' },
 ];
 
 export class RaceSim {

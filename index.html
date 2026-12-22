@@ -10,16 +10,20 @@
     <meta name="claude:search" content="RaceX is a browser motorcycle combat racing game in stylised 3D. You ride a sport bike down a sunset coastal highway against five rivals, dodging two-way traffic while punching and kicking riders alongside you. Plays with keyboard, gamepad or touch on phones in landscape. An arcade bike racer and brawler." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,700;1,700&family=Russo+One&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
     <canvas id="game"></canvas>
 
     <div id="loading" class="screen loading">
+      <div id="keyart" class="keyart"></div>
       <div class="logo">RACE<span>X</span></div>
+      <div class="load-info">
+        <div><h2 id="load-track">Coastal Highway</h2><p id="loadtext"></p></div>
+        <b class="load-pct"><span id="loadpct">0</span><small>%</small></b>
+      </div>
       <div class="loadbar"><i id="loadbar"></i></div>
-      <p id="loadtext">Loading the coast road…</p>
     </div>
 
     <div id="hud" class="hidden">
@@ -78,12 +82,12 @@
           <small id="diff-blurb"></small>
         </div>
       </div>
-      <div class="bank"><small>BANK</small><b id="cash">$0</b><button id="shop-btn" class="shop-btn">BIKE SHOP ›</button><button id="settings-btn" class="set-btn">SETTINGS</button></div>
-      <p class="spin-hint">DRAG TO TURN THE BIKE</p>
+      <div class="bank"><small>Bank</small><b id="cash">$0</b><button id="shop-btn" class="shop-btn">BIKE SHOP</button><button id="settings-btn" class="set-btn">SETTINGS</button></div>
+      <p class="spin-hint">Drag to turn the bike</p>
       <div class="title-mid">
         <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
         <button id="start-btn" class="press">
-          <span class="desktop-only">PRESS ENTER TO RIDE</span><span class="touch-only">TAP TO RIDE</span>
+          <span>RIDE</span><small class="desktop-only">ENTER</small>
         </button>
       </div>
       <div class="title-bottom">
