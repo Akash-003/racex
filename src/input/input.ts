@@ -16,6 +16,8 @@ export class Input {
   steerMode: SteerMode = 'tilt';
   tiltAvailable = false;
   tiltInvert = false;
+  /** 1 is standard; higher steers more for the same tilt. */
+  tiltSensitivity = 1;
   autoThrottle = this.isTouch;
   private prevPad = { punch: false, kick: false };
 
@@ -116,7 +118,7 @@ export class Input {
       if (this.steerMode === 'tilt' && this.tiltAvailable) {
         const t = (this.tiltRaw - (this.tiltNeutral ?? 0)) * (this.tiltInvert ? -1 : 1);
         const dead = 2;
-        const v = Math.abs(t) < dead ? 0 : (t - Math.sign(t) * dead) / 22;
+        const v = Math.abs(t) < dead ? 0 : (t - Math.sign(t) * dead) / (22 / this.tiltSensitivity);
         if (steer === 0) steer = Math.max(-1, Math.min(1, v));
       } else {
         const ts = (this.touch.right ? 1 : 0) - (this.touch.left ? 1 : 0);

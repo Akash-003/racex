@@ -277,3 +277,21 @@ body.nitro-on #nitro-arc { stroke: #bff0ff; filter: drop-shadow(0 0 6px #4aa8ff)
 body.cop-chase::before { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 4; box-shadow: inset 70px 0 60px -60px rgba(255, 32, 48, 0.55), inset -70px 0 60px -60px rgba(42, 107, 255, 0.55); animation: copglow 0.66s steps(1) infinite; }
 @keyframes copglow { 50% { box-shadow: inset 70px 0 60px -60px rgba(42, 107, 255, 0.55), inset -70px 0 60px -60px rgba(255, 32, 48, 0.55); } }
 @media (prefers-reduced-motion: reduce) { body.cop-chase::before, #progress-track .dot.cop { animation: none; } }
+
+/* Settings */
+.set-btn { margin-top: 6px; justify-self: end; padding: 7px 14px; font: 700 12px/1 var(--ui); letter-spacing: 0.16em; color: var(--ink); background: rgba(8, 9, 13, 0.6); cursor: pointer; }
+.set-btn:hover { background: rgba(8, 9, 13, 0.85); }
+.set-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.slide { display: grid; grid-template-columns: 130px 1fr; gap: 14px; align-items: center; font-size: 15px; }
+.slide input { width: 100%; height: 28px; margin: 0; accent-color: var(--hot); cursor: pointer; }
+#gfx { justify-self: start; }
+#gfx button { padding: 10px 16px; background: rgba(255, 255, 255, 0.1); }
+#gfx button[aria-checked='true'] { background: linear-gradient(90deg, var(--hot), var(--amber)); }
+.note { margin: -6px 0 4px 144px; font-size: 12.5px; color: var(--dim); }
+@media (max-height: 480px) {
+  .set-btn { padding: 6px 10px; font-size: 10px; margin-top: 4px; }
+  #settings h2 { font-size: 26px; }
+  #settings .panel { gap: 6px; }
+  #settings .btn { padding: 9px 18px; font-size: 14px; }
+  .slide { font-size: 13px; }
+}

@@ -1,7 +1,7 @@
 import { Audio } from './audio';
 import { Input } from './input/input';
 import { loadAssets } from './render/assets';
-import { View } from './render/view';
+import { View, type GraphicsLevel } from './render/view';
 import { BIKES, DIFFICULTY, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, tunedBike, type Upgrades } from './sim/sim';
 import { TRACKS, type Track } from './sim/track';
 import type { BikeKind, Difficulty, SimEvent } from './sim/types';
@@ -64,7 +64,7 @@ try {
 let sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty);
 const audio = new Audio();
 
-type Mode = 'loading' | 'menu' | 'shop' | 'racing' | 'paused' | 'finishing' | 'finished';
+type Mode = 'loading' | 'menu' | 'shop' | 'settings' | 'racing' | 'paused' | 'finishing' | 'finished';
 let mode: Mode = 'loading';
 const STEP = 1 / 60;
 let acc = 0;
@@ -279,17 +279,24 @@ function show(id: string, on: boolean) {
   $(id).classList.toggle('hidden', !on);
 }
 
+/** Where the settings screen returns to. */
+let settingsFrom: Mode = 'menu';
 function setMode(m: Mode) {
   mode = m;
+  // A focused button must not also react to the keys that drive the next screen.
+  (document.activeElement as HTMLElement | null)?.blur();
   show('loading', m === 'loading');
   show('start', m === 'menu');
   show('shop', m === 'shop');
+  show('settings', m === 'settings');
   show('pause', m === 'paused');
   show('finish', m === 'finished');
   show('hud', m === 'racing' || m === 'paused' || m === 'finishing');
   show('touch', input.isTouch && m === 'racing');
-  if (view) view.cameraMode = m === 'menu' || m === 'shop' ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
+  if (view) view.cameraMode = m === 'menu' || m === 'shop' || (m === 'settings' && settingsFrom === 'menu') ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
   if (m !== 'racing' && m !== 'finishing') audio.engine(0, 0, false, false);
+  const riding = m === 'racing' || m === 'finishing';
+  audio.setMusic(TRACKS[trackIdx]!.id, riding || m === 'paused' || (m === 'settings' && settingsFrom === 'paused'), riding ? 0.7 : m === 'menu' || m === 'shop' ? 1 : 0.5);
   if (m !== 'racing') audio.siren(0);
   if (m !== 'racing' && m !== 'finishing') document.body.classList.remove('cop-chase');
 }
@@ -492,6 +499,7 @@ function chooseTrack(step: number) {
   trackIdx = (trackIdx + step + TRACKS.length) % TRACKS.length;
   track = trackFor(trackIdx);
   save('racex-track', TRACKS[trackIdx]!.id);
+  audio.setMusic(TRACKS[trackIdx]!.id, false);
   showTrack();
   if (mode === 'menu' && view) newRace();
 }
@@ -602,19 +610,89 @@ $('garage-btn').addEventListener('click', () => {
 $('resume-btn').addEventListener('click', () => setMode('racing'));
 $('restart-btn').addEventListener('click', raceAgain);
 $('pause-btn').addEventListener('click', () => setMode('paused'));
-$('opt-mute').addEventListener('change', (e) => audio.setMuted((e.target as HTMLInputElement).checked));
 $('opt-pads2').addEventListener('change', async (e) => {
   const pads = (e.target as HTMLInputElement).checked;
   if (!pads && !input.tiltAvailable) await input.enableTilt();
+  // Motion data arrives a moment after it is switched on.
+  if (!pads && !input.tiltAvailable) await new Promise((r) => setTimeout(r, 400));
   applySteerMode(pads || !input.tiltAvailable);
+  save('racex-pads', pads ? '1' : '0');
 });
-$('opt-invert').addEventListener('change', (e) => (input.tiltInvert = (e.target as HTMLInputElement).checked));
+$('opt-pads').addEventListener('change', (e) => save('racex-pads', (e.target as HTMLInputElement).checked ? '1' : '0'));
+if (load('racex-pads') === '1') applySteerMode(true);
+
+// ---------- Settings ----------
+{
+  const slider = (id: string, key: string, initial: number, apply: () => void) => {
+    const el = $<HTMLInputElement>(id);
+    const stored = load(key);
+    const v = stored === null ? NaN : Number(stored);
+    el.value = String(Number.isFinite(v) ? v : initial);
+    el.addEventListener('input', () => {
+      save(key, el.value);
+      apply();
+    });
+    return el;
+  };
+  const volumes = () => audio.setVolumes(Number(sound.value) / 100, Number(music.value) / 100);
+  const sound = slider('opt-sound', 'racex-sound', 100, volumes);
+  const music = slider('opt-music', 'racex-music', 60, volumes);
+  volumes();
+  const tilt = slider('opt-tilt', 'racex-tilt', 100, () => (input.tiltSensitivity = Number(tilt.value) / 100));
+  input.tiltSensitivity = Number(tilt.value) / 100;
+  const invert = $<HTMLInputElement>('opt-invert');
+  invert.checked = input.tiltInvert = load('racex-invert') === '1';
+  invert.addEventListener('change', () => {
+    input.tiltInvert = invert.checked;
+    save('racex-invert', invert.checked ? '1' : '0');
+  });
+}
+const GFX_NOTES: Record<GraphicsLevel, string> = {
+  auto: 'Adjusts detail to keep the game smooth.',
+  high: 'Full detail, even if the frame rate drops.',
+  low: 'Softer picture, fastest frame rate.',
+};
+const savedGfx = load('racex-gfx');
+let graphics: GraphicsLevel = savedGfx === 'high' || savedGfx === 'low' ? savedGfx : 'auto';
+function showGraphics() {
+  document.querySelectorAll<HTMLButtonElement>('#gfx button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.gfx === graphics)));
+  $('gfx-note').textContent = GFX_NOTES[graphics];
+}
+document.querySelectorAll<HTMLButtonElement>('#gfx button').forEach((b) =>
+  b.addEventListener('click', () => {
+    graphics = b.dataset.gfx as GraphicsLevel;
+    save('racex-gfx', graphics);
+    showGraphics();
+    view.setGraphics(graphics);
+  }),
+);
+showGraphics();
+function openSettings() {
+  settingsFrom = mode;
+  setMode('settings');
+}
+$('settings-btn').addEventListener('click', openSettings);
+$('settings-btn2').addEventListener('click', openSettings);
+$('settings-done').addEventListener('click', () => setMode(settingsFrom));
+$('quit-btn').addEventListener('click', () => {
+  newRace();
+  setMode('menu');
+});
+// Browsers only allow sound after the first tap or key press.
+addEventListener('pointerup', () => audio.start(), { once: true });
+addEventListener('keydown', () => audio.start(), { once: true });
 $('recal-btn').addEventListener('click', () => input.recalibrateTilt());
 document.querySelectorAll<HTMLElement>('#touch [data-action]').forEach((el) =>
   input.bindTouchButton(el, el.dataset.action as 'left' | 'right' | 'brake' | 'nitro' | 'punch' | 'kick'),
 );
 
 addEventListener('keydown', (e) => {
+  if (mode === 'settings') {
+    if (e.code === 'Escape') setMode(settingsFrom);
+    return;
+  }
+  // Enter or Space on these buttons opens their screen, not a race.
+  if ((e.target as HTMLElement).closest?.('#shop-btn, #settings-btn')) return;
   if (mode === 'shop' && (e.code === 'Escape' || e.code === 'Enter')) {
     closeShop();
     return;
@@ -635,7 +713,10 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Enter' && mode === 'finished') raceAgain();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && mode === 'racing') setMode('paused');
+  if (document.hidden) {
+    if (mode === 'racing') setMode('paused');
+    audio.suspend();
+  } else audio.resume();
 });
 matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
   if (e.matches && input.isTouch && mode === 'racing') setMode('paused');
@@ -643,7 +724,21 @@ matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
 
 // ---------- Loop ----------
 const IDLE = { steer: 0, throttle: 0, brake: 0, nitro: false, punch: false, kick: false };
+let startHeld = false;
+/** Start on a gamepad pauses, resumes and begins races. */
+function pollStartButton() {
+  const down = !!navigator.getGamepads?.().find((p) => p && p.connected)?.buttons[9]?.pressed;
+  if (down && !startHeld) {
+    if (mode === 'racing') setMode('paused');
+    else if (mode === 'paused') setMode('racing');
+    else if (mode === 'menu') void startGame();
+    else if (mode === 'finished') raceAgain();
+  }
+  startHeld = down;
+}
+
 function frame(now: number) {
+  pollStartButton();
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
 
@@ -685,6 +780,7 @@ async function boot() {
   try {
     const assets = await loadAssets((share) => (bar.style.width = `${Math.round(share * 90)}%`));
     view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
+    view.setGraphics(graphics);
     bar.style.width = '100%';
     setMode('menu');
     last = performance.now();

@@ -62,6 +62,8 @@ export interface Quality {
   maxPixelRatio: number;
 }
 
+export type GraphicsLevel = 'auto' | 'high' | 'low';
+
 export type CameraMode = 'chase' | 'attract' | 'finish';
 
 const VignetteShader = {
@@ -85,6 +87,8 @@ export class View {
   private shake = 0;
   private pixelRatio: number;
   private frameTimes: number[] = [];
+  private graphics: GraphicsLevel = 'auto';
+  private effects = true; // bloom and shadows; auto turns them off on slow devices
   private camX = 0;
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
@@ -160,6 +164,7 @@ export class View {
     const w = innerWidth;
     const h = innerHeight;
     this.renderer.setSize(w, h, false);
+    this.composer?.setPixelRatio(this.pixelRatio);
     this.composer?.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -191,6 +196,7 @@ export class View {
       });
       this.world.envMap.dispose();
       this.world = this.buildScenery(sim.track);
+      this.setEffects(this.effects);
     }
     this.sim = sim;
     this.prev = new Float64Array(0);
@@ -487,7 +493,7 @@ export class View {
 
     // Sea glare blooms into a haze over the close-up showroom shot, so bloom is off there.
     if (this.bloom) this.bloom.enabled = this.cameraMode !== 'attract';
-    if (this.composer) this.composer.render(dt);
+    if (this.composer && this.effects) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     this.adaptResolution(dt);
   }
@@ -498,19 +504,41 @@ export class View {
     this.particles.confetti(new THREE.Vector3(p.x, p.y + 7, p.z));
   }
 
+  /** 'high' and 'low' are fixed; 'auto' follows the frame rate. */
+  setGraphics(level: GraphicsLevel) {
+    this.graphics = level;
+    this.frameTimes.length = 0;
+    this.setEffects(level !== 'low');
+    this.setPixelRatio(level === 'low' ? Math.min(devicePixelRatio, 0.85) : this.maxPixelRatio());
+  }
+
+  private maxPixelRatio() {
+    return Math.min(devicePixelRatio, this.quality.maxPixelRatio);
+  }
+
+  private setPixelRatio(ratio: number) {
+    this.pixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.resize();
+  }
+
+  private setEffects(on: boolean) {
+    this.effects = on;
+    this.world.sun.castShadow = on && this.quality.shadows;
+  }
+
   private adaptResolution(dt: number) {
+    if (this.graphics !== 'auto') return;
     this.frameTimes.push(dt);
     if (this.frameTimes.length < 45) return;
     const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
     this.frameTimes.length = 0;
-    const max = Math.min(devicePixelRatio, this.quality.maxPixelRatio);
+    const max = this.maxPixelRatio();
     let next = this.pixelRatio;
     if (avg > 1 / 48) next = Math.max(0.6, this.pixelRatio - 0.15);
     else if (avg < 1 / 58 && this.pixelRatio < max) next = Math.min(max, this.pixelRatio + 0.1);
-    if (next !== this.pixelRatio) {
-      this.pixelRatio = next;
-      this.renderer.setPixelRatio(next);
-      this.resize();
-    }
+    if (next !== this.pixelRatio) this.setPixelRatio(next);
+    // Already at the lowest resolution and still slow: drop bloom and shadows for good.
+    else if (avg > 1 / 40 && this.effects && this.quality.bloom) this.setEffects(false);
   }
 }

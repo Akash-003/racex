@@ -3,6 +3,8 @@
 // six-speed gearbox. Wind, tyre roar, shifts and exhaust pops are layered on top.
 // Impacts mix a recorded hit with a synthesised body thump.
 
+import { Music, SONGS } from './music';
+
 const BASE_RPM = 3000; // RPM the loops are rendered at
 const IDLE_RPM = 1600;
 const REDLINE = 12800;
@@ -33,7 +35,13 @@ export class Audio {
   private gear = 0;
   private shiftCut = 0;
   private lastT = 0;
-  muted = false;
+  private soundVol = 1;
+  private musicVol = 0.6;
+  private musicDuck = 1;
+  private musicGain: GainNode | null = null;
+  private music: Music | null = null;
+  private song = 'coast';
+  private fullBand = false;
 
   private async loadSamples(ctx: AudioContext) {
     await Promise.all(
@@ -58,7 +66,7 @@ export class Audio {
     const ctx = new AC();
     this.ctx = ctx;
     this.master = ctx.createGain();
-    this.master.gain.value = 0.55;
+    this.master.gain.value = 0.55 * this.soundVol;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 4;
@@ -126,15 +134,46 @@ export class Audio {
     noiseLoop().connect(tyreF).connect(this.tyreGain).connect(this.master);
 
     void this.loadSamples(ctx);
+
+    this.musicGain = ctx.createGain();
+    this.musicGain.gain.value = 0;
+    this.musicGain.connect(comp);
+    this.music = new Music(ctx, this.musicGain, this.noise, SONGS[this.song]!);
+    this.music.full = this.fullBand;
+    this.applyMusicVolume();
+    this.music.start();
   }
 
-  setMuted(m: boolean) {
-    this.muted = m;
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.55, this.ctx.currentTime, 0.05);
+  /** Pick the track's song, and whether the full band plays or the menu version. */
+  setMusic(song: string, full: boolean, duck = 1) {
+    this.song = song in SONGS ? song : 'coast';
+    this.fullBand = full;
+    this.musicDuck = duck;
+    if (this.music) {
+      this.music.setSong(SONGS[this.song]!);
+      this.music.full = full;
+    }
+    this.applyMusicVolume();
+  }
+
+  /** Volumes from 0 to 1. */
+  setVolumes(sound: number, music: number) {
+    this.soundVol = sound;
+    this.musicVol = music;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(0.55 * sound, this.ctx.currentTime, 0.05);
+    this.applyMusicVolume();
+  }
+
+  private applyMusicVolume() {
+    if (this.musicGain && this.ctx) this.musicGain.gain.setTargetAtTime(0.55 * this.musicVol * this.musicDuck, this.ctx.currentTime, 0.1);
   }
 
   suspend() {
     void this.ctx?.suspend();
+  }
+
+  resume() {
+    void this.ctx?.resume();
   }
 
   /** speed in m/s, throttle 0..1 */

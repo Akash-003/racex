@@ -78,7 +78,7 @@
           <small id="diff-blurb"></small>
         </div>
       </div>
-      <div class="bank"><small>BANK</small><b id="cash">$0</b><button id="shop-btn" class="shop-btn">BIKE SHOP ›</button></div>
+      <div class="bank"><small>BANK</small><b id="cash">$0</b><button id="shop-btn" class="shop-btn">BIKE SHOP ›</button><button id="settings-btn" class="set-btn">SETTINGS</button></div>
       <p class="spin-hint">DRAG TO TURN THE BIKE</p>
       <div class="title-mid">
         <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
@@ -119,10 +119,27 @@
         <h2>PAUSED</h2>
         <button id="resume-btn" class="btn primary">RESUME</button>
         <button id="restart-btn" class="btn">RESTART RACE</button>
-        <label class="toggle"><input type="checkbox" id="opt-mute" /> Mute sound</label>
+        <button id="settings-btn2" class="btn">SETTINGS</button>
+        <button id="quit-btn" class="btn">QUIT TO MENU</button>
+      </div>
+    </div>
+
+    <div id="settings" class="screen side hidden">
+      <div class="panel">
+        <h2>SETTINGS</h2>
+        <label class="slide"><span>Sound</span><input type="range" id="opt-sound" min="0" max="100" step="5" /></label>
+        <label class="slide"><span>Music</span><input type="range" id="opt-music" min="0" max="100" step="5" /></label>
+        <div class="slide"><span id="gfx-label">Graphics</span>
+          <div id="gfx" class="diff" role="radiogroup" aria-labelledby="gfx-label">
+            <button role="radio" data-gfx="auto">AUTO</button><button role="radio" data-gfx="high">HIGH</button><button role="radio" data-gfx="low">LOW</button>
+          </div>
+        </div>
+        <small id="gfx-note" class="note"></small>
+        <label class="slide touch-only"><span>Tilt sensitivity</span><input type="range" id="opt-tilt" min="50" max="200" step="10" /></label>
         <label class="toggle touch-only"><input type="checkbox" id="opt-pads2" /> On-screen steering instead of tilt</label>
         <label class="toggle touch-only"><input type="checkbox" id="opt-invert" /> Invert tilt</label>
         <button id="recal-btn" class="btn touch-only">RECALIBRATE TILT</button>
+        <button id="settings-done" class="btn primary">DONE</button>
       </div>
     </div>
 
