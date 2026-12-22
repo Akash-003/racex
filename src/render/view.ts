@@ -162,6 +162,8 @@ export class View {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !quality.mobile, powerPreference: 'high-performance' });
     this.pixelRatio = Math.min(devicePixelRatio, quality.maxPixelRatio);
     this.renderer.setPixelRatio(this.pixelRatio);
+    // Reading shader logs makes the browser wait for every compile.
+    this.renderer.debug.checkShaderErrors = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.85;
     this.renderer.shadowMap.enabled = quality.shadows;
@@ -215,30 +217,42 @@ export class View {
   /** Swap in a fresh race on the same track (the world and models are reused). */
   private assets: Assets;
 
+  /** Built tracks are kept: rebuilding one means uploading and compiling everything again. */
+  private worlds = new Map<Track, World>();
+
+  /** True if switching to this track is instant. */
+  hasTrack(track: Track) {
+    return this.worlds.has(track);
+  }
+
+  /** Compile the shaders for what is on screen without freezing the page. */
+  async warmUp() {
+    this.updateCamera(1, true);
+    // Programs depend on where the picture is drawn, so compile for the real target.
+    this.renderer.setRenderTarget(this.composer && this.effects ? this.composer.readBuffer : null);
+    const ready = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    await Promise.race([ready, new Promise((r) => setTimeout(r, 10000))]);
+  }
+
   private buildScenery(track: Track) {
-    const world = buildWorld(track, this.renderer, this.assets, { shadows: this.quality.shadows, mobile: this.quality.mobile });
+    const world = this.worlds.get(track) ?? buildWorld(track, this.renderer, this.assets, { shadows: this.quality.shadows, mobile: this.quality.mobile });
     this.scene.fog = new THREE.Fog(world.fogColor, 350, this.quality.mobile ? 2200 : 3800);
     this.scene.environment = world.envMap;
     this.scene.environmentIntensity = 0.65;
     // Turn the photo so its sun lines up with the scene's sun.
     this.scene.environmentRotation.y = Math.atan2(world.sunDir.z, world.sunDir.x);
     this.scene.add(world.group);
+    this.worlds.set(track, world);
     return world;
   }
 
   reset(sim: RaceSim) {
     if (sim.track !== this.world.track) {
-      // Another track: throw away the old scenery and build the new one.
       this.scene.remove(this.world.group);
-      this.world.group.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh && !(o as THREE.Sprite).isSprite) return;
-        m.geometry?.dispose();
-        for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mat?.dispose();
-      });
-      this.world.envMap.dispose();
       this.world = this.buildScenery(sim.track);
       this.setEffects(this.effects);
+      this.frameTimes.length = 0;
     }
     this.sim = sim;
     this.prev = new Float64Array(0);

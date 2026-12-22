@@ -501,7 +501,25 @@ function chooseTrack(step: number) {
   save('racex-track', TRACKS[trackIdx]!.id);
   audio.setMusic(TRACKS[trackIdx]!.id, false);
   showTrack();
-  if (mode === 'menu' && view) newRace();
+  if (mode !== 'menu' || !view) return;
+  if (view.hasTrack(track)) newRace();
+  else void loadTrack();
+}
+/** First visit to a track: build it behind the loading screen. */
+async function loadTrack() {
+  const stop = showLoading();
+  progress(0.1);
+  setMode('loading');
+  // Let the loading screen reach the display before the heavy work starts.
+  await new Promise((r) => setTimeout(r, 120));
+  newRace();
+  view.cameraMode = 'attract';
+  progress(0.6);
+  await view.warmUp();
+  view.render(0);
+  progress(1);
+  stop();
+  setMode('menu');
 }
 function showDifficulty() {
   document.querySelectorAll<HTMLButtonElement>('#diff button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.diff === difficulty)));
@@ -770,7 +788,8 @@ function frame(now: number) {
     }
     sim.events.length = 0;
   }
-  view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' ? Math.min(1, acc / STEP) : 1);
+  // The loading screen covers the picture, and drawing would stall on unfinished shaders.
+  if (mode !== 'loading') view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' ? Math.min(1, acc / STEP) : 1);
   requestAnimationFrame(frame);
 }
 
@@ -782,9 +801,12 @@ const TIPS = [
   'The Roadster takes hits that put lighter bikes down.',
   'Parts from the bike shop stay on the bike you bought them for.',
 ];
-async function boot() {
-  setMode('loading');
-  const bar = $('loadbar');
+function progress(share: number) {
+  $('loadbar').style.transform = `scaleX(${share})`;
+  $('loadpct').textContent = String(Math.round(share * 100));
+}
+/** Dress the loading screen for the chosen track; returns a function that stops the tips. */
+function showLoading() {
   const info = TRACKS[trackIdx]!;
   $('keyart').style.backgroundImage = `url(./assets/ui/${info.id}.jpg)`;
   $('load-track').textContent = info.name;
@@ -792,10 +814,11 @@ async function boot() {
   const nextTip = () => ($('loadtext').textContent = TIPS[tip++ % TIPS.length]!);
   nextTip();
   const tips = setInterval(nextTip, 5000);
-  const progress = (share: number) => {
-    bar.style.transform = `scaleX(${share})`;
-    $('loadpct').textContent = String(Math.round(share * 100));
-  };
+  return () => clearInterval(tips);
+}
+async function boot() {
+  setMode('loading');
+  const stop = showLoading();
   try {
     const assets = await loadAssets((share) => progress(share * 0.9));
     // Trackside signs are drawn with the menu font, so give it a moment to arrive.
@@ -803,14 +826,17 @@ async function boot() {
     view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
     view.setGraphics(graphics);
     // Draw once behind the loading screen, so it lifts onto a finished picture.
+    await view.warmUp();
     view.render(0);
     progress(1);
     setMode('menu');
     last = performance.now();
     requestAnimationFrame(frame);
-    clearInterval(tips);
+    stop();
+    // Have the other tracks' loading pictures ready.
+    for (const t of TRACKS) new Image().src = `./assets/ui/${t.id}.jpg`;
   } catch (err) {
-    clearInterval(tips);
+    stop();
     $('loadtext').textContent = 'Could not load the game. Check your connection and reload.';
     console.error(err);
   }
