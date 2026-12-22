@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b0c10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>RaceX</title>
+    <meta name="claude:search" content="RaceX is a browser motorcycle combat racing game in stylised 3D. You ride a sport bike down a sunset coastal highway against five rivals, dodging two-way traffic while punching and kicking riders alongside you. Plays with keyboard, gamepad or touch on phones in landscape. An arcade bike racer and brawler." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
+    <script type="module" crossorigin src="./assets/index-PEzu01dk.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DjK3QdWK.css">
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="loading" class="screen loading">
+      <div id="keyart" class="keyart"></div>
+      <div class="keyart-shade"></div>
+      <div class="logo">RACE<span>X</span></div>
+      <div class="load-info">
+        <div><h2 id="load-track">Coastal Highway</h2><p id="loadtext"></p></div>
+        <b class="load-pct"><span id="loadpct">0</span><small>%</small></b>
+      </div>
+      <div class="loadbar"><i id="loadbar"></i></div>
+    </div>
+
+    <div id="hud" class="hidden">
+      <div class="pos-block">
+        <small>POS</small>
+        <div><b id="pos">4</b><span>/<span id="pos-of">6</span></span></div>
+      </div>
+      <div class="progress"><div id="progress-track"></div><div class="flag"></div></div>
+      <div id="plates"></div>
+      <div class="status">
+        <div class="meter"><label>STAMINA</label><div class="seg stamina"><i id="stamina"></i></div></div>
+        <div class="meter"><label>BIKE</label><div class="seg damage"><i id="damage"></i></div></div>
+        <div class="weapon" id="weapon"></div>
+      </div>
+      <div class="gauge">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <path class="track" d="M 37 163 A 90 90 0 1 1 163 163" />
+          <path id="speed-arc" class="arc" d="M 37 163 A 90 90 0 1 1 163 163" />
+          <path class="ntrack" d="M 55 145 A 64 64 0 1 1 145 145" />
+          <path id="nitro-arc" class="narc" d="M 55 145 A 64 64 0 1 1 145 145" />
+        </svg>
+        <div class="readout"><b id="speed">0</b><small>KM/H</small><em>NITRO</em></div>
+      </div>
+      <div id="countdown" class="countdown"></div>
+      <div id="toast" class="toast"><span></span></div>
+      <button id="pause-btn" class="icon-btn" aria-label="Pause"><i></i><i></i></button>
+    </div>
+
+    <div id="touch" class="hidden">
+      <div class="touch-left">
+        <div class="steer-pads hidden" id="steer-pads">
+          <button class="tbtn" data-action="left" aria-label="Steer left"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" /></svg></button>
+          <button class="tbtn" data-action="right" aria-label="Steer right"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
+        </div>
+        <button class="tbtn brake" data-action="brake">BRAKE</button>
+      </div>
+      <div class="touch-right">
+        <button class="tbtn nitro" data-action="nitro">NOS</button>
+        <button class="tbtn kick" data-action="kick">KICK</button>
+        <button class="tbtn punch" data-action="punch">PUNCH</button>
+      </div>
+    </div>
+
+    <div id="start" class="screen title hidden">
+      <div class="title-top">
+        <div class="logo big">RACE<span>X</span></div>
+        <div class="track-pick" role="group" aria-label="Choose a track">
+          <button id="trk-prev" class="trk-arrow" aria-label="Previous track">‹</button>
+          <div class="trk-text"><b id="trk-name">COASTAL HIGHWAY</b><small id="trk-info"></small></div>
+          <button id="trk-next" class="trk-arrow" aria-label="Next track">›</button>
+        </div>
+        <div class="diff-row">
+          <div id="diff" class="diff" role="radiogroup" aria-label="Difficulty">
+            <button role="radio" data-diff="easy">EASY</button><button role="radio" data-diff="normal">NORMAL</button><button role="radio" data-diff="hard">HARD</button>
+          </div>
+          <small id="diff-blurb"></small>
+        </div>
+      </div>
+      <div class="bank"><small>Bank</small><b id="cash">$0</b><button id="shop-btn" class="shop-btn">BIKE SHOP</button><button id="settings-btn" class="set-btn">SETTINGS</button></div>
+      <p class="spin-hint">Drag to turn the bike</p>
+      <div class="title-mid">
+        <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
+        <button id="start-btn" class="press">
+          <span>RIDE</span><small class="desktop-only">ENTER</small>
+        </button>
+      </div>
+      <div class="title-bottom">
+        <div class="keys desktop-only">
+          <span><kbd>↑</kbd><kbd>↓</kbd> throttle / brake</span>
+          <span><kbd>←</kbd><kbd>→</kbd> steer · pick bike</span>
+          <span class="menu-key"><kbd>W</kbd><kbd>S</kbd> pick track</span>
+          <span><kbd>J</kbd><kbd>L</kbd> punch</span>
+          <span><kbd>K</kbd> kick</span>
+          <span><kbd>Space</kbd> nitro</span>
+          <span><kbd>Esc</kbd> pause</span>
+        </div>
+        <div class="keys touch-only">
+          <span>Tilt to steer · throttle is automatic</span>
+          <label class="toggle"><input type="checkbox" id="opt-pads" /> On-screen steering instead</label>
+        </div>
+        <p class="credits">Bike models: "BMW S1000 RR" by VTX, "2024 Ducati StreetFighter V4 S" by OUTPISTON (CC BY-NC-SA 4.0), "Three Cylinder Naked Street Bike" by Jamie Hamel-Smith (CC BY 4.0). Rider: "Rider" by PropShop (CC BY 4.0). All via Sketchfab. Changed: simplified, debranded, repainted. Free, non-commercial game, not affiliated with any brand.</p>
+      </div>
+    </div>
+
+    <div id="shop" class="screen side hidden">
+      <div class="panel">
+        <p class="kicker">BIKE SHOP</p>
+        <h2 id="shop-bike">SUPERBIKE</h2>
+        <p class="sub">Bank <b id="shop-cash" class="money">$0</b> · parts stay on this bike</p>
+        <div id="shop-list" class="parts"></div>
+        <button id="shop-done" class="btn primary">DONE</button>
+      </div>
+    </div>
+
+    <div id="pause" class="screen side hidden">
+      <div class="panel">
+        <h2>PAUSED</h2>
+        <button id="resume-btn" class="btn primary">RESUME</button>
+        <button id="restart-btn" class="btn">RESTART RACE</button>
+        <button id="settings-btn2" class="btn">SETTINGS</button>
+        <button id="quit-btn" class="btn">QUIT TO MENU</button>
+      </div>
+    </div>
+
+    <div id="settings" class="screen side hidden">
+      <div class="panel">
+        <h2>SETTINGS</h2>
+        <label class="slide"><span>Sound</span><input type="range" id="opt-sound" min="0" max="100" step="5" /></label>
+        <label class="slide"><span>Music</span><input type="range" id="opt-music" min="0" max="100" step="5" /></label>
+        <div class="slide"><span id="gfx-label">Graphics</span>
+          <div id="gfx" class="diff" role="radiogroup" aria-labelledby="gfx-label">
+            <button role="radio" data-gfx="auto">AUTO</button><button role="radio" data-gfx="high">HIGH</button><button role="radio" data-gfx="low">LOW</button>
+          </div>
+        </div>
+        <small id="gfx-note" class="note"></small>
+        <label class="slide touch-only"><span>Tilt sensitivity</span><input type="range" id="opt-tilt" min="50" max="200" step="10" /></label>
+        <label class="toggle touch-only"><input type="checkbox" id="opt-pads2" /> On-screen steering instead of tilt</label>
+        <label class="toggle touch-only"><input type="checkbox" id="opt-invert" /> Invert tilt</label>
+        <button id="recal-btn" class="btn touch-only">RECALIBRATE TILT</button>
+        <button id="settings-done" class="btn primary">DONE</button>
+      </div>
+    </div>
+
+    <div id="finish" class="screen side hidden">
+      <div class="panel results">
+        <p class="kicker" id="finish-kicker">RACE COMPLETE</p>
+        <h2 id="finish-title">1ST</h2>
+        <p id="finish-sub" class="sub"></p>
+        <div class="prize"><div><small>PRIZE</small><b id="prize-won">$0</b></div><div><small>BANK</small><b id="prize-bank">$0</b></div></div>
+        <ol id="results"></ol>
+        <button id="again-btn" class="btn primary">RACE AGAIN</button>
+        <button id="shop-btn2" class="btn">BIKE SHOP</button>
+        <button id="garage-btn" class="btn">CHANGE BIKE OR TRACK</button>
+      </div>
+    </div>
+
+    <div id="rotate" class="screen rotate">
+      <div class="phone"></div>
+      <p>TURN YOUR PHONE SIDEWAYS TO RIDE</p>
+    </div>
+
+  </body>
+</html>

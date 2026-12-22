@@ -1,0 +1,16 @@
+RaceX asset credits
+
+Rider: based on "Rider" (https://sketchfab.com/3d-models/rider-7c5da195bf6a4323a37390b299efba0c) by PropShop (https://sketchfab.com/syedabbas0815), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/). Changed for RaceX: sponsor logos removed, repainted per rider, face removed, skeleton trimmed.
+Rider idle and run animations: "Soldier" (Adobe Mixamo), from the three.js examples (MIT licence), fitted to the new rider.
+Grass texture and water normal map: three.js examples (MIT licence), resized.
+Impact and skid sounds: Kenney "Starter Kit Racing" (CC0). The engine sound is synthesised in code.
+Everything else (bikes, cars, scenery, textures, UI) is generated in code for RaceX.
+Environment lighting: "Spruit Sunrise" HDRI by Greg Zaal, Poly Haven (CC0), shipped as base64 text.
+Road, grass, gravel and rock surfaces: Poly Haven textures asphalt_02, leafy_grass, gravelly_sand, rock_face (CC0).
+3D plants and rocks: Poly Haven (polyhaven.com), CC0. fir_tree_01, island_tree_02 and grass_medium_02 are baked into photo cutouts (textures/flora); fern_02, namaqualand_boulder_04 and rock_moss_set_01 are simplified meshes (models/ph).
+
+Bike models (Sketchfab). Changed for RaceX: scaled, simplified, brand logos and badges removed, repainted.
+- Superbike: based on "BMW S1000 RR" (https://sketchfab.com/3d-models/bmw-s1000-rr-1873aed292d6465694119bd81860a0c2) by VTX (https://sketchfab.com/VTX_car), licensed under CC-BY-NC-SA-4.0 (http://creativecommons.org/licenses/by-nc-sa/4.0/). The changed model is shared under the same licence.
+- Streetfighter: based on "2024 Ducati StreetFighter V4 S" (https://sketchfab.com/3d-models/2024-ducati-streetfighter-v4-s-c501252f8af64c559bf91dc306c3a550) by OUTPISTON (https://sketchfab.com/outpiston), licensed under CC-BY-NC-SA-4.0 (http://creativecommons.org/licenses/by-nc-sa/4.0/). The changed model is shared under the same licence.
+- Roadster: based on "Three Cylinder Naked Street Bike" (https://sketchfab.com/3d-models/three-cylinder-naked-street-bike-0897a975845647919728095d117a6255) by Jamie Hamel-Smith (https://sketchfab.com/jamie3d), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/).
+RaceX is a free, non-commercial game. Brand names belong to their owners; RaceX is not affiliated with them.
