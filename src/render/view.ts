@@ -593,7 +593,6 @@ export class View {
       this.shake = Math.max(0, this.shake - dt * 2.5);
     }
     this.camera.lookAt(this.camLook);
-    if (this.cameraMode === 'chase') this.camera.rotateZ(-p.lean * 0.12);
     const fov = this.cameraMode === 'chase' ? 60 + speedK * 16 + (p.nitroOn ? 14 : 0) : this.cameraMode === 'attract' ? 46 : 50;
     this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
     if (this.cameraMode === 'attract') {
