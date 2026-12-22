@@ -41,6 +41,9 @@ const _a = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _e = new THREE.Vector3();
+/** How far the knees point outwards when riding straight: just enough to clear the tank. */
+const KNEES = 0.12;
+
 /** Two-bone IK: bend upper → lower → end towards target, with the joint pushed towards `pole`. */
 function ik(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D, target: THREE.Vector3, pole: THREE.Vector3, l1: number, l2: number) {
   upper.getWorldPosition(_a);
@@ -346,8 +349,8 @@ export class RiderRig {
     const elbowPoleR = right.clone().multiplyScalar(-0.6).addScaledVector(up, -1);
     ik(b.armL, b.foreL, b.handL, handL, elbowPoleL, this.len.arm, this.len.fore);
     ik(b.armR, b.foreR, b.handR, handR, elbowPoleR, this.len.arm, this.len.fore);
-    const kneeL = fwd.clone().addScaledVector(right, 0.9 + 1.5 * Math.max(0, -hang)); // inside knee out
-    const kneeR = fwd.clone().addScaledVector(right, -0.9 - 1.5 * Math.max(0, hang));
+    const kneeL = fwd.clone().addScaledVector(right, KNEES + 2.2 * Math.max(0, -hang)); // inside knee out
+    const kneeR = fwd.clone().addScaledVector(right, -KNEES - 2.2 * Math.max(0, hang));
     ik(b.thighL, b.shinL, b.footL, footL, kneeL, this.len.thigh, this.len.shin);
     ik(b.thighR, b.shinR, b.footR, footR, kneeR, this.len.thigh, this.len.shin);
   }
