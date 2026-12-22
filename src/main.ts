@@ -739,6 +739,8 @@ function pollStartButton() {
 }
 
 function frame(now: number) {
+  // Booked first, so an error in one frame cannot freeze the game.
+  requestAnimationFrame(frame);
   pollStartButton();
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -773,7 +775,6 @@ function frame(now: number) {
   }
   // The loading screen covers the picture, and drawing would stall on unfinished shaders.
   if (mode !== 'loading') view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' ? Math.min(1, acc / STEP) : 1);
-  requestAnimationFrame(frame);
 }
 
 const TIPS = [
@@ -884,10 +885,10 @@ async function boot() {
     await Promise.race([document.fonts.load('600 40px "Barlow Condensed"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => undefined);
     // The first picture must be in place before the building starts.
     await loading.first;
-    view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
+    view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: 1.5 }, assets);
     view.setGraphics(graphics);
     // Draw once behind the loading screen, so it lifts onto a finished picture.
-    await view.warmUp();
+    await view.rehearse();
     view.render(0);
     // Build the other tracks too, so changing track later needs no loading.
     // Building freezes the screen for a moment, so it only happens while a picture holds still.

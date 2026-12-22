@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { RaceSim } from '../sim/sim';
-import { MAX_LEAN, TOP_SPEED } from '../sim/sim';
+import { BIKES, MAX_LEAN, TOP_SPEED } from '../sim/sim';
 import type { Rider } from '../sim/types';
 import type { Assets } from './assets';
 import { buildSportBike, spinWheel, type SportBike, type BikeStyle } from './bike';
@@ -140,6 +140,10 @@ export class View {
   private shake = 0;
   private pixelRatio: number;
   private frameTimes: number[] = [];
+  private slowSpells = 0;
+  /** Typical frame time before each step down in resolution. */
+  private steps: number[] = [];
+  private settled = false; // auto graphics has found its level
   private graphics: GraphicsLevel = 'auto';
   private effects = true; // bloom and shadows; auto turns them off on slow devices
   private camX = 0;
@@ -173,17 +177,13 @@ export class View {
     this.world = this.buildScenery(sim.track);
 
     sim.riders.forEach((r) => {
-      const bike = bikeFor(r);
+      const bike = this.bikeOf(r);
       const rig = new RiderRig(assets.rider, r.color);
       this.scene.add(bike.root);
       rig.mount(bike);
       this.riders.push({ bike, kind: r.bike.kind, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0, roll: 0, wreckT: 0, rest: restPose(bike) });
     });
-    for (let i = 0; i < sim.traffic.length; i++) {
-      const car = buildCar();
-      this.scene.add(car.root);
-      this.cars.push(car);
-    }
+    this.fitTraffic();
     this.particles = new Particles(this.scene);
     this.speedBlur = new SpeedBlur(quality.mobile ? 7 : 14);
     this.scene.add(this.camera);
@@ -232,11 +232,62 @@ export class View {
     });
     await this.warmUp();
     this.render(0);
-    // Wait for the graphics card to catch up, so nothing is left to stutter what comes next.
-    const gl = this.renderer.getContext();
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.catchUp();
     for (const o of culled) o.frustumCulled = true;
     this.show(shown.track);
+  }
+
+  /** Every machine you can pick, built once and kept. */
+  private garage = new Map<string, SportBike>();
+  private bikeOf(r: Rider) {
+    if (!r.isPlayer) return bikeFor(r);
+    let bike = this.garage.get(r.bike.kind);
+    if (!bike) this.garage.set(r.bike.kind, (bike = bikeFor(r)));
+    return bike;
+  }
+
+  /**
+   * Draw everything a race can show once, behind the loading screen: rivals, every kind of car, your
+   * other bikes, nitro flames, sparks. Otherwise each one stalls the game the first time it appears.
+   */
+  async rehearse() {
+    const player = this.sim.player;
+    const extra = (['super', 'naked', 'tourer'] as const).filter((k) => k !== player.bike.kind).map((k) => this.bikeOf({ ...player, bike: BIKES[k] }).root);
+    this.scene.add(...extra);
+    this.sim.riders.forEach((r, i) => r.isCop && this.flashCopLights(this.riders[i]!.bike, 0));
+    const was: [THREE.Object3D, boolean, boolean][] = [];
+    this.scene.traverse((o) => {
+      was.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    await this.warmUp();
+    if (this.composer) this.composer.render(0);
+    else this.renderer.render(this.scene, this.camera);
+    this.speedBlur.render(this.renderer, 0.1, new THREE.Vector2(0.5, 0.5), new THREE.Vector2(0.5, 0.3));
+    this.catchUp();
+    for (const [o, visible, culled] of was) {
+      o.visible = visible;
+      o.frustumCulled = culled;
+    }
+    this.scene.remove(...extra);
+  }
+
+  /** Wait for the graphics card to finish, so nothing is left to stutter what comes next. */
+  private catchUp() {
+    const gl = this.renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  }
+
+  /** A model for every car in the race: harder levels and longer tracks have more of them. */
+  private fitTraffic() {
+    const n = this.sim.traffic.length;
+    while (this.cars.length < n) {
+      const car = buildCar();
+      this.scene.add(car.root);
+      this.cars.push(car);
+    }
+    this.cars.forEach((c, i) => i >= n && (c.root.visible = false));
   }
 
   /** Swap the scenery. */
@@ -255,7 +306,7 @@ export class View {
   async warmUp() {
     this.updateCamera(1, true);
     // Programs depend on where the picture is drawn, so compile for the real target.
-    this.renderer.setRenderTarget(this.composer && this.effects ? this.composer.readBuffer : null);
+    this.renderer.setRenderTarget(this.composer ? this.composer.readBuffer : null);
     const ready = this.renderer.compileAsync(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
     await Promise.race([ready, new Promise((r) => setTimeout(r, 10000))]);
@@ -278,6 +329,7 @@ export class View {
       this.show(sim.track);
     }
     this.sim = sim;
+    this.fitTraffic();
     this.prev = new Float64Array(0);
     this.shake = 0;
     this.riders.forEach((v, i) => {
@@ -285,7 +337,7 @@ export class View {
       if (v.kind !== r.bike.kind) {
         // The player picked another machine: swap the model.
         this.scene.remove(v.bike.root);
-        v.bike = bikeFor(r);
+        v.bike = this.bikeOf(r);
         v.kind = r.bike.kind;
         v.rest = restPose(v.bike);
         this.scene.add(v.bike.root);
@@ -564,6 +616,8 @@ export class View {
   }
 
   render(dt: number, alpha = 1) {
+    // Before drawing: resizing clears the picture, and a cleared picture shows as a flicker.
+    this.adaptResolution(dt);
     this.alpha = alpha;
     const sim = this.sim;
     const ps = sim.player.s;
@@ -599,11 +653,10 @@ export class View {
     this.particles.update(dt);
 
     // Sea glare blooms into a haze over the close-up showroom shot, so bloom is off there.
-    if (this.bloom) this.bloom.enabled = this.cameraMode !== 'attract';
-    if (this.composer && this.effects) this.composer.render(dt);
+    if (this.bloom) this.bloom.enabled = this.effects && this.cameraMode !== 'attract';
+    if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     if (this.graphics !== 'low' && !this.calm.matches) this.drawSpeedBlur();
-    this.adaptResolution(dt);
   }
 
   private drawSpeedBlur() {
@@ -633,6 +686,9 @@ export class View {
   setGraphics(level: GraphicsLevel) {
     this.graphics = level;
     this.frameTimes.length = 0;
+    this.steps.length = 0;
+    this.slowSpells = 0;
+    this.settled = false;
     this.setEffects(level !== 'low');
     this.setPixelRatio(level === 'low' ? Math.min(devicePixelRatio, 0.85) : this.maxPixelRatio());
   }
@@ -649,21 +705,38 @@ export class View {
 
   private setEffects(on: boolean) {
     this.effects = on;
-    this.world.sun.castShadow = on && this.quality.shadows;
+    // Shadows fade to nothing and stop updating, but stay part of the shaders: removing them would
+    // rebuild every shader at once and freeze the game.
+    this.world.sun.shadow.intensity = on ? 1 : 0;
+    this.renderer.shadowMap.autoUpdate = on;
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private adaptResolution(dt: number) {
-    if (this.graphics !== 'auto') return;
+    if (this.graphics !== 'auto' || this.settled || !document.hasFocus()) return;
     this.frameTimes.push(dt);
-    if (this.frameTimes.length < 45) return;
-    const avg = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+    if (this.frameTimes.length < 60) return;
+    // The middle frame time, so one hiccup does not count as a slow device.
+    const typical = this.frameTimes.sort((a, b) => a - b)[30]!;
     this.frameTimes.length = 0;
-    const max = this.maxPixelRatio();
-    let next = this.pixelRatio;
-    if (avg > 1 / 48) next = Math.max(0.6, this.pixelRatio - 0.15);
-    else if (avg < 1 / 58 && this.pixelRatio < max) next = Math.min(max, this.pixelRatio + 0.1);
-    if (next !== this.pixelRatio) this.setPixelRatio(next);
-    // Already at the lowest resolution and still slow: drop bloom and shadows for good.
-    else if (avg > 1 / 40 && this.effects && this.quality.bloom) this.setEffects(false);
+    if (typical < 1 / 48) {
+      this.slowSpells = 0;
+      return;
+    }
+    // Act on a lasting slowdown only, but at once on a bad one. Quality never climbs back by itself: going up and down is worse to look at.
+    if (++this.slowSpells < 2 && typical < 1 / 30) return;
+    this.slowSpells = 0;
+    if (this.steps.length === 3 && typical > this.steps[0]! * 0.9) {
+      // Fewer pixels made no difference, so something else sets the pace, such as a battery saver.
+      this.settled = true;
+      this.setPixelRatio(this.maxPixelRatio());
+      return;
+    }
+    this.steps.push(typical);
+    if (this.pixelRatio > 0.65) this.setPixelRatio(Math.max(0.6, this.pixelRatio * 0.82));
+    else {
+      this.setEffects(false);
+      this.settled = true;
+    }
   }
 }
