@@ -1,0 +1,14 @@
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+const [m, node, w, h, angles, outDir] = process.argv.slice(2);
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--js-flags=--max-old-space-size=8000'] });
+const p = await (await b.newContext({ viewport: { width: 400, height: 400 } })).newPage();
+p.on('pageerror', (e) => console.log('ERR', e.message));
+p.on('console', (msg) => msg.type() !== 'warning' && console.log(msg.text()));
+await p.goto(`http://localhost:5174/dev/bake.html?m=${m}&node=${node}&w=${w}&h=${h}&angles=${angles}${process.env.EXTRA ?? ""}`);
+await p.waitForFunction(() => window.result, null, { timeout: 590000 });
+const res = await p.evaluate(() => window.result);
+fs.mkdirSync(outDir, { recursive: true });
+for (const o of res.out) fs.writeFileSync(`${outDir}/${process.env.OUTNAME ?? node}-${o.angle}.png`, Buffer.from(o.data.split(',')[1], 'base64'));
+console.log(JSON.stringify({ node, size: res.size, plane: res.out.map((o) => [o.width, o.height]), baseY: res.baseY, centerY: res.centerY }));
+await b.close();
