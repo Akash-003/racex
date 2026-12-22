@@ -19,7 +19,7 @@ await page.addInitScript(() => {
   requestAnimationFrame(f);
 });
 await page.goto('http://localhost:4173/?track=forest');
-await page.waitForFunction(() => window.__fades.length === 2 && window.__fades[1].o > 0.35, null, { timeout: 40000, polling: 'raf' });
+await page.waitForFunction(() => window.__fades.length === 2 && window.__fades[1].o > 0.45, null, { timeout: 40000, polling: 'raf' });
 await page.screenshot({ path: '/tmp/fade-mid.png' });
 await page.waitForFunction(() => window.__racex?.mode === 'menu', null, { timeout: 60000 });
 console.table(await page.evaluate(() => window.__fades)); console.log('menu at', await page.evaluate(() => Math.round(performance.now())));

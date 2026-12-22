@@ -792,7 +792,9 @@ function progress(share: number) {
 }
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
 /** How long one picture takes to fade into the next. */
-const FADE_MS = 800;
+const FADE_MS = 2200;
+/** How long a picture then stays still, at least. */
+const HOLD_MS = 1000;
 /**
  * Run the loading screen, starting with the chosen track's picture. `picture` fades another track's
  * picture in and resolves when the fade is over: heavy work freezes the screen, so do it between
@@ -807,9 +809,9 @@ function showLoading() {
     img.src = `./assets/ui/${t.id}.jpg`;
     return img;
   });
-  const fade = (el: Element, from: number, to: number, ms: number) => el.animate({ opacity: [from, to] }, { duration: ms, easing: 'ease-in-out', fill: 'both' }).finished;
+  const fade = (el: Element, from: number, to: number, ms: number) => el.animate({ opacity: [from, to] }, { duration: ms, easing: 'cubic-bezier(0.37, 0, 0.63, 1)', fill: 'both' }).finished;
   const name = $('load-track');
-  const picture = async (i: number) => {
+  const picture = async (i: number, opening = false) => {
     const img = pictures[i]!;
     try {
       await img.decode();
@@ -822,6 +824,8 @@ function showLoading() {
     // Two frames to get it on the graphics card before it has to move.
     await nextFrame();
     await nextFrame();
+    // The first picture comes up quickly, under a name that is already right.
+    if (opening) return void (await fade(img, 0, 1, 700));
     const words = fade(name, 1, 0, FADE_MS * 0.4).then(() => {
       name.textContent = TRACKS[i]!.name;
       return fade(name, 0, 1, FADE_MS * 0.6);
@@ -837,7 +841,8 @@ function showLoading() {
   progress(0);
   // The clock starts once the picture is there to look at.
   let start = Infinity;
-  const first = picture(trackIdx).finally(() => (start = performance.now()));
+  const first = picture(trackIdx, true);
+  void pictures[trackIdx]!.decode().catch(() => undefined).then(() => (start = performance.now()));
   const draw = (share: number) => {
     $('loadbar').style.transform = `scaleX(${share})`;
     $('loadpct').textContent = String(Math.round(share * 100));
@@ -848,7 +853,7 @@ function showLoading() {
   const tick = setInterval(() => {
     const waited = Math.max(0, performance.now() - start) / LOADING_MIN_MS;
     // The bar never runs ahead of the real loading, nor of the minimum time.
-    const share = Math.max(shown, Math.min(loadShare, waited, 1));
+    const share = Math.max(shown, Math.min(loadShare, waited, 1, shown + 0.02));
     if (share !== shown) {
       shown = share;
       draw(share);
@@ -885,14 +890,19 @@ async function boot() {
     await view.warmUp();
     view.render(0);
     // Build the other tracks too, so changing track later needs no loading.
-    const others = TRACKS.map((_, i) => i).filter((i) => i !== trackIdx);
-    for (const [k, i] of others.entries()) {
+    // Building freezes the screen for a moment, so it only happens while a picture holds still.
+    const others = TRACKS.map((_, i) => i)
+      .filter((i) => i !== trackIdx)
+      .map((i) => ({ i, order: Math.random() }))
+      .sort((a, b) => a.order - b.order);
+    for (const [k, { i }] of others.entries()) {
       progress(0.5 + (0.5 * (k + 1)) / (others.length + 1));
-      // Building a track freezes the screen for a moment, so its picture fades in first and then holds still.
-      await loading.picture(i);
+      // Two more pictures a visit, picked at random: all five would mean rushing them.
+      const pictured = k % 2 === 1;
+      if (pictured) await loading.picture(i);
       const held = performance.now();
       await view.prepare(trackFor(i));
-      await new Promise((r) => setTimeout(r, 250 - (performance.now() - held)));
+      if (pictured) await new Promise((r) => setTimeout(r, HOLD_MS - (performance.now() - held)));
     }
     view.render(0);
     progress(1);
