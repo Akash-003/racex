@@ -790,34 +790,46 @@ let loadShare = 0;
 function progress(share: number) {
   loadShare = share;
 }
-/** How long each track's picture shows before the next fades in. */
-const PICTURE_MS = 1000;
+const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+/** How long one picture takes to fade into the next. */
+const FADE_MS = 800;
 /**
- * Run the loading screen: the chosen track's picture first, then the other tracks', each fading
- * into the next. Returns a function to call when loading is done: it waits out the minimum time
- * while the bar fills, or stops at once with `now`.
+ * Run the loading screen, starting with the chosen track's picture. `picture` fades another track's
+ * picture in and resolves when the fade is over: heavy work freezes the screen, so do it between
+ * fades. `done` waits out the minimum time while the bar fills, or stops at once with `now`.
  */
 function showLoading() {
-  const art = (i: number) => `./assets/ui/${TRACKS[i % TRACKS.length]!.id}.jpg`;
-  const layers = [$('keyart'), $('keyart-next')];
-  const ready = new Set<number>();
-  let at = trackIdx;
-  const show = (i: number, layer: number) => {
-    layers[layer]!.style.backgroundImage = `url(${art(i)})`;
-    layers[layer]!.classList.add('on');
-    layers[1 - layer]!.classList.remove('on');
-    $('load-track').textContent = TRACKS[i % TRACKS.length]!.name;
+  const art = $('keyart');
+  // Fetch every picture now, so each is ready by its turn.
+  const pictures = TRACKS.map((t) => {
+    const img = new Image();
+    img.alt = '';
+    img.src = `./assets/ui/${t.id}.jpg`;
+    return img;
+  });
+  const fade = (el: Element, from: number, to: number, ms: number) => el.animate({ opacity: [from, to] }, { duration: ms, easing: 'ease-in-out', fill: 'both' }).finished;
+  const name = $('load-track');
+  const picture = async (i: number) => {
+    const img = pictures[i]!;
+    try {
+      await img.decode();
+    } catch {
+      return; // Not available: keep the picture that is showing.
+    }
+    // The new picture fades in on top of the old one, which stays solid beneath it.
+    img.style.opacity = '0';
+    art.append(img);
+    // Two frames to get it on the graphics card before it has to move.
+    await nextFrame();
+    await nextFrame();
+    const words = fade(name, 1, 0, FADE_MS * 0.4).then(() => {
+      name.textContent = TRACKS[i]!.name;
+      return fade(name, 0, 1, FADE_MS * 0.6);
+    });
+    await Promise.all([fade(img, 0, 1, FADE_MS), words]);
+    for (const old of [...art.children]) if (old !== img) old.remove();
   };
-  show(at, 0);
-  let front = 0;
-  const slides = setInterval(() => {
-    // Wait for a picture that is still downloading.
-    const next = (at + 1) % TRACKS.length;
-    if (start === Infinity || performance.now() - start < PICTURE_MS * 0.9 || !ready.has(next)) return;
-    at = next;
-    front = 1 - front;
-    show(at, front);
-  }, PICTURE_MS);
+  name.textContent = TRACKS[trackIdx]!.name;
   let tip = Math.floor(Math.random() * TIPS.length);
   const nextTip = () => ($('loadtext').textContent = TIPS[tip++ % TIPS.length]!);
   nextTip();
@@ -825,14 +837,7 @@ function showLoading() {
   progress(0);
   // The clock starts once the picture is there to look at.
   let start = Infinity;
-  const img = new Image();
-  img.onload = img.onerror = () => (start = Math.min(start, performance.now()));
-  img.src = art(trackIdx);
-  TRACKS.forEach((_, i) => {
-    const pic = new Image();
-    pic.onload = () => ready.add(i);
-    pic.src = art(i);
-  });
+  const first = picture(trackIdx).finally(() => (start = performance.now()));
   const draw = (share: number) => {
     $('loadbar').style.transform = `scaleX(${share})`;
     $('loadpct').textContent = String(Math.round(share * 100));
@@ -851,28 +856,29 @@ function showLoading() {
     if (share >= 1 && finish) {
       clearInterval(tick);
       clearInterval(tips);
-      clearInterval(slides);
       // Leave the full bar on screen for a beat.
       setTimeout(finish, 250);
     }
   }, 50);
-  return (now = false) =>
+  const done = (now = false) =>
     new Promise<void>((resolve) => {
       if (now) {
         clearInterval(tick);
         clearInterval(tips);
-      clearInterval(slides);
         resolve();
       } else finish = resolve;
     });
+  return { first, picture, done };
 }
 async function boot() {
   setMode('loading');
-  const stop = showLoading();
+  const loading = showLoading();
   try {
     const assets = await loadAssets((share) => progress(share * 0.5));
     // Trackside signs are drawn with the menu font, so give it a moment to arrive.
     await Promise.race([document.fonts.load('600 40px "Barlow Condensed"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => undefined);
+    // The first picture must be in place before the building starts.
+    await loading.first;
     view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
     view.setGraphics(graphics);
     // Draw once behind the loading screen, so it lifts onto a finished picture.
@@ -882,18 +888,20 @@ async function boot() {
     const others = TRACKS.map((_, i) => i).filter((i) => i !== trackIdx);
     for (const [k, i] of others.entries()) {
       progress(0.5 + (0.5 * (k + 1)) / (others.length + 1));
-      // A short rest between tracks keeps the pictures fading smoothly.
-      await new Promise((r) => setTimeout(r, 60));
+      // Building a track freezes the screen for a moment, so its picture fades in first and then holds still.
+      await loading.picture(i);
+      const held = performance.now();
       await view.prepare(trackFor(i));
+      await new Promise((r) => setTimeout(r, 250 - (performance.now() - held)));
     }
     view.render(0);
     progress(1);
-    await stop();
+    await loading.done();
     setMode('menu');
     last = performance.now();
     requestAnimationFrame(frame);
   } catch (err) {
-    void stop(true);
+    void loading.done(true);
     $('loadtext').textContent = 'Could not load the game. Check your connection and reload.';
     console.error(err);
   }

@@ -233,6 +233,9 @@ export class View {
     });
     await this.warmUp();
     this.render(0);
+    // Wait for the graphics card to catch up, so nothing is left to stutter what comes next.
+    const gl = this.renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     for (const o of culled) o.frustumCulled = true;
     this.show(shown.track);
   }
