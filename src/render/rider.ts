@@ -146,7 +146,8 @@ export class RiderRig {
   private len: { arm: number; fore: number; thigh: number; shin: number };
   private mixer: THREE.AnimationMixer;
   private runAction: THREE.AnimationAction;
-  private running = false;
+  private idleAction: THREE.AnimationAction;
+  private moving: 'none' | 'run' | 'idle' = 'none';
   private hipsRest = new THREE.Vector3();
 
   constructor(gltf: GLTF, color: number) {
@@ -202,6 +203,7 @@ export class RiderRig {
     this.mixer = new THREE.AnimationMixer(model);
     const run = gltf.animations.find((a) => /run/i.test(a.name))!;
     this.runAction = this.mixer.clipAction(run);
+    this.idleAction = this.mixer.clipAction(gltf.animations.find((a) => /idle/i.test(a.name))!);
   }
 
   /** A glossy full-face race helmet with a mirrored visor, fixed to the head bone. */
@@ -264,7 +266,7 @@ export class RiderRig {
     if (this.root.parent !== bike.lean) bike.lean.add(this.root);
     this.root.position.set(0, bike.mounts.seat.y - this.hipsRest.y + 0.06, bike.mounts.seat.z);
     this.root.rotation.set(0, 0, 0);
-    this.setRunning(false);
+    this.setMoving('none');
   }
 
   /** Free the rider from the bike, keeping its world transform. */
@@ -272,16 +274,18 @@ export class RiderRig {
     if (this.root.parent !== scene) scene.attach(this.root);
   }
 
-  private setRunning(on: boolean) {
-    if (on === this.running) return;
-    this.running = on;
-    if (on) this.runAction.reset().play();
-    else this.runAction.stop();
+  private setMoving(to: 'none' | 'run' | 'idle') {
+    if (to === this.moving) return;
+    this.moving = to;
+    this.runAction.stop();
+    this.idleAction.stop();
+    if (to === 'run') this.runAction.reset().play();
+    if (to === 'idle') this.idleAction.reset().play();
   }
 
   /** Pose on the bike. `tuck` 0..1 is how far forward the rider lies at speed. */
   poseOnBike(bike: SportBike, action: RiderAction, tuck: number, steer: number, dt: number) {
-    this.setRunning(false);
+    this.setMoving('none');
     this.mixer.update(dt);
     this.resetPose();
     const b = this.bones;
@@ -352,7 +356,7 @@ export class RiderRig {
 
   /** Thrown off: tumble along the ground with flailing limbs. Root placed by the caller. */
   poseCrash(t: number, dt: number) {
-    this.setRunning(false);
+    this.setMoving('none');
     this.mixer.update(dt);
     this.resetPose();
     const b = this.bones;
@@ -369,9 +373,15 @@ export class RiderRig {
     ik(b.thighR, b.shinR, b.footR, local(-0.35, hipY - 0.8 + Math.cos(w * 1.2) * 0.25 * f, 0.2 + Math.sin(w) * 0.3 * f), local(0, 0, 1), this.len.thigh, this.len.shin);
   }
 
+  /** Stand on the road, breathing. */
+  poseStand(dt: number) {
+    this.setMoving('idle');
+    this.mixer.update(dt);
+  }
+
   /** Jog back to the bike using the model's run cycle. */
   poseRun(dt: number) {
-    this.setRunning(true);
+    this.setMoving('run');
     this.mixer.update(dt);
   }
 }

@@ -726,6 +726,22 @@ function roadMaterial(markings: THREE.Texture, set: PbrSet, aniso: number) {
 }
 
 /** Sandstone walls on both sides of the road, coloured in horizontal strata. */
+/** Distances from the road's centre where the canyon mesh has vertices. */
+const CANYON_XS = [E, E + 2, E + 4, E + 7, E + 10, E + 14, E + 18, E + 22, E + 26, E + 30, E + 34, E + 38, E + 43, E + 48, E + 54, E + 62, E + 75, E + 95, E + 130, E + 190, E + 280, E + 420, E + 620];
+const CANYON_STEP = 3;
+/** Height of the canyon mesh itself, which cuts straight between its vertices. */
+function canyonGround(s: number, x: number) {
+  const side = x > 0 ? 1 : -1;
+  const d = Math.max(E, Math.abs(x));
+  let c = CANYON_XS.findIndex((v) => v > d) - 1;
+  if (c < 0) c = CANYON_XS.length - 2;
+  const u = (d - CANYON_XS[c]!) / (CANYON_XS[c + 1]! - CANYON_XS[c]!);
+  const s0 = Math.floor(s / CANYON_STEP) * CANYON_STEP;
+  const w = (s - s0) / CANYON_STEP;
+  const h = (ds: number, k: number) => landHeight(s0 + ds, side * CANYON_XS[k]!);
+  return (h(0, c) * (1 - u) + h(0, c + 1) * u) * (1 - w) + (h(CANYON_STEP, c) * (1 - u) + h(CANYON_STEP, c + 1) * u) * w;
+}
+
 function buildCanyon(group: THREE.Group, track: Track, assets: Assets, aniso: number) {
   const tint = new THREE.Color();
   const sand = new THREE.Color(0xd9b184);
@@ -746,11 +762,11 @@ function buildCanyon(group: THREE.Group, track: Track, assets: Assets, aniso: nu
     if (h > 40 && d > 60) tint.lerp(scrub, 0.25 * fbm(s / 60, x / 60));
     return tint;
   };
-  const xsRight = [E, E + 2, E + 4, E + 7, E + 10, E + 14, E + 18, E + 22, E + 26, E + 30, E + 34, E + 38, E + 43, E + 48, E + 54, E + 62, E + 75, E + 95, E + 130, E + 190, E + 280, E + 420, E + 620];
+  const xsRight = CANYON_XS;
   const mat = pbrMaterial(assets.pbr.rock, 3.2, aniso, { vertexColors: true, envMapIntensity: 0.45 });
   for (const side of [1, -1]) {
     const xs = (side > 0 ? xsRight : [...xsRight].reverse().map((x) => -x)).map((x) => [x, 0] as [number, number]);
-    const wall = new THREE.Mesh(strip(track, xs, { land: true, uv: 'world', step: 3, color }), mat);
+    const wall = new THREE.Mesh(strip(track, xs, { land: true, uv: 'world', step: CANYON_STEP, color }), mat);
     wall.receiveShadow = true;
     group.add(wall);
   }
@@ -783,7 +799,7 @@ function scatterDesert(group: THREE.Group, track: Track, rng: Rng, detail: numbe
   };
   const spot = (s: number, x: number, sink: number) => {
     track.worldAt(s, x, p);
-    v.set(p.x, p.y + landHeight(s, x) - sink, p.z);
+    v.set(p.x, p.y + canyonGround(s, x) - sink, p.z);
   };
   // Boulders that fell from the walls, heaped near the wall foot.
   const rockCount = Math.floor((track.length / 3) * detail);
@@ -792,10 +808,18 @@ function scatterDesert(group: THREE.Group, track: Track, rng: Rng, detail: numbe
     const side = rng.next() < 0.5 ? 1 : -1;
     const fl = canyonFloor(s, side);
     const d = rng.next() < 0.7 ? fl - 3 + rng.range(0, 8) : rng.range(1, fl);
-    spot(s, side * (E + Math.max(0.8, d)), 0.25);
+    const x = side * (E + Math.max(0.8, d));
+    const size = rng.range(0.4, d > fl - 4 ? 2.6 : 1.1);
+    // Boulders roll off steep ground, and one left there would hang in the air.
+    const around = [canyonGround(s, x - size), canyonGround(s, x + size), canyonGround(s - size, x), canyonGround(s + size, x)];
+    if (Math.max(...around) - Math.min(...around) > size * 1.6) continue;
+    // Sink it to the lowest ground under it.
+    spot(s, x, 0);
+    track.worldAt(s, x, p);
+    v.y = p.y + Math.min(canyonGround(s, x), ...around) - 0.1 * size;
     // Warm the grey scans towards sandstone.
     color.setRGB(1.15, 0.78, 0.6).multiplyScalar(rng.range(0.8, 1.05));
-    place(rocks, rng.range(0.4, d > fl - 4 ? 2.6 : 1.1), rng.range(0.6, 1.1), 0.5);
+    place(rocks, size, rng.range(0.6, 1.1), 0.5);
   }
   // Sparse desert scrub: small, dusty and olive.
   const bushCount = Math.floor((track.length / 9) * detail);

@@ -41,6 +41,7 @@ import { RiderRig, type RiderAction } from './rider';
 import { buildWorld, type World } from './world';
 import type { Track } from '../sim/track';
 import { Particles } from './particles';
+import { SpeedBlur } from './speedBlur';
 
 const MAX_LEAN = 0.72;
 const TYRE_HALF_WIDTH = 0.09;
@@ -53,6 +54,46 @@ interface RiderView {
   slideYaw: number;
   slideYawSpeed: number;
   finishT: number;
+  /** Roll of the bike right now, kept so a wreck finishes falling smoothly. */
+  roll: number;
+  wreckT: number;
+  /** Roll at which the bike rests on each side. */
+  rest: { left: number; right: number };
+}
+
+/**
+ * How a bike lies on each side: tipped over about its tyres until the bars, pegs or bodywork
+ * touch the road, as a real one does.
+ */
+function restPose(bike: SportBike): RiderView['rest'] {
+  const pts: number[] = [];
+  bike.lean.updateWorldMatrix(true, true);
+  const toLean = bike.lean.matrixWorld.clone().invert();
+  const m = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  bike.lean.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    // The nitro flame is hidden on a fallen bike.
+    if (!mesh.isMesh || mesh.parent === bike.flame || mesh.parent?.parent === bike.flame) return;
+    const pos = mesh.geometry.attributes.position!;
+    m.multiplyMatrices(toLean, mesh.matrixWorld);
+    for (let i = 0; i < pos.count; i += 11) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m);
+      pts.push(v.x, v.y);
+    }
+  });
+  const side = (sign: number) => {
+    for (let roll = 0.7; ; roll += 0.04) {
+      const sin = sign * Math.sin(roll);
+      const cos = Math.cos(roll);
+      // A few points may dig in: a lever or mirror tip should not hold up the whole bike.
+      let under = 0;
+      for (let i = 0; i < pts.length; i += 2) if (pts[i]! * sin + pts[i + 1]! * cos < -TYRE_HALF_WIDTH - 0.03) under++;
+      if (under > pts.length * 0.0015 || roll > 1.5) return roll - 0.04;
+    }
+  };
+  // Positive roll tips the bike towards -x.
+  return { left: side(1), right: side(-1) };
 }
 
 export interface Quality {
@@ -83,7 +124,9 @@ export class View {
   private riders: RiderView[] = [];
   private cars: CarModel[] = [];
   private particles: Particles;
-  private speedLines: THREE.InstancedMesh;
+  private speedBlur: SpeedBlur;
+  private blurAmount = 0;
+  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
   private shake = 0;
   private pixelRatio: number;
   private frameTimes: number[] = [];
@@ -122,7 +165,7 @@ export class View {
       const rig = new RiderRig(assets.rider, r.color);
       this.scene.add(bike.root);
       rig.mount(bike);
-      this.riders.push({ bike, kind: r.bike.kind, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0 });
+      this.riders.push({ bike, kind: r.bike.kind, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0, roll: 0, wreckT: 0, rest: restPose(bike) });
     });
     for (let i = 0; i < sim.traffic.length; i++) {
       const car = buildCar();
@@ -130,20 +173,8 @@ export class View {
       this.cars.push(car);
     }
     this.particles = new Particles(this.scene);
-
-    // Speed streaks close to the camera.
-    const streak = new THREE.BoxGeometry(0.015, 0.015, 4);
-    this.speedLines = new THREE.InstancedMesh(streak, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, fog: false, depthWrite: false }), 50);
-    this.speedLines.frustumCulled = false;
-    this.camera.add(this.speedLines);
+    this.speedBlur = new SpeedBlur(quality.mobile ? 7 : 14);
     this.scene.add(this.camera);
-    const m = new THREE.Matrix4();
-    for (let i = 0; i < 50; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const rad = 2.6 + Math.random() * 3;
-      m.makeTranslation(Math.cos(a) * rad, Math.sin(a) * rad * 0.6, -Math.random() * 30);
-      this.speedLines.setMatrixAt(i, m);
-    }
 
     if (quality.bloom) {
       // Multisampled target keeps edges smooth with post-processing on.
@@ -208,11 +239,14 @@ export class View {
         this.scene.remove(v.bike.root);
         v.bike = bikeFor(r);
         v.kind = r.bike.kind;
+        v.rest = restPose(v.bike);
         this.scene.add(v.bike.root);
       }
       v.prevState = 'riding';
       v.slideYaw = 0;
       v.finishT = 0;
+      v.wreckT = 0;
+      v.roll = 0;
       v.rig.mount(v.bike);
     });
     this.particles.clear();
@@ -296,16 +330,19 @@ export class View {
     }
 
     // Bike
-    if (r.state === 'crashed') {
+    const down = r.state === 'crashed' || r.state === 'wrecked';
+    if (down) {
       v.slideYawSpeed *= Math.exp(-2 * dt);
       v.slideYaw += v.slideYawSpeed * dt;
     }
     this.placeOnTrack(bike.root, rs, rx, v.slideYaw);
-    const lean = r.state === 'crashed' ? r.lean : r.lean * MAX_LEAN;
+    if (down) v.roll += ((r.lean >= 0 ? v.rest.left : -v.rest.right) - v.roll) * Math.min(1, dt * 7);
+    else v.roll = r.lean * MAX_LEAN;
+    const lean = v.roll;
     bike.lean.rotation.z = lean;
     // Leaning rolls the bike onto the tyre's shoulder, so lift it by the tyre's half-width
     // or the edge of the tread digs into the road.
-    bike.lean.position.y = r.state === 'crashed' ? 0 : TYRE_HALF_WIDTH * Math.abs(Math.sin(lean));
+    bike.lean.position.y = TYRE_HALF_WIDTH * Math.abs(Math.sin(lean));
     if (bike.flame) {
       const on = r.nitroOn && r.state === 'riding';
       bike.flame.visible = on;
@@ -332,9 +369,11 @@ export class View {
 
     if (!near) return;
     // Rider
-    if (r.state === 'crashed') {
+    if (down) {
       const k = r.crash;
-      const t = k.t;
+      // The race clock stops for a wrecked rider, so carry the fall on from here.
+      if (r.state === 'wrecked') v.wreckT += dt;
+      const t = k.t + v.wreckT;
       if (t < 1.9) {
         this.placeOnTrack(rig.root, this.crashS(i), this.crashX(i));
         // Tumble: bounce, roll and pitch that fade as the rider slides to a stop.
@@ -348,10 +387,23 @@ export class View {
       } else {
         // Get up and jog back to the bike.
         const run = Math.min(1, (t - 1.9) / 0.8);
-        const s = k.s + (rs - k.s) * run;
-        const x = k.x + (rx - k.x) * run;
-        this.placeOnTrack(rig.root, s, x, k.s > r.s ? Math.PI : 0);
-        rig.poseRun(dt);
+        const over = r.state === 'wrecked' || r.damage >= 100;
+        if (over) {
+          // This bike is finished: stop beside its wheels and look down at it.
+          const by = bike.root.localToWorld(new THREE.Vector3(Math.sign(lean) * 0.75, 0, 0.1));
+          this.placeOnTrack(rig.root, k.s, k.x);
+          const from = rig.root.position;
+          const toBike = run < 1 ? by : bike.root.position;
+          const heading = Math.atan2(toBike.x - (run < 1 ? from.x : by.x), toBike.z - (run < 1 ? from.z : by.z));
+          from.lerp(by, run);
+          rig.root.rotation.set(0, heading, 0);
+        } else {
+          const s = k.s + (rs - k.s) * run;
+          const x = k.x + (rx - k.x) * run;
+          this.placeOnTrack(rig.root, s, x, k.s > r.s ? Math.PI : 0);
+        }
+        if (over && run === 1) rig.poseStand(dt);
+        else rig.poseRun(dt);
       }
       return;
     }
@@ -447,10 +499,9 @@ export class View {
     } else if (this.camera.view?.enabled) this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
 
-    const mat = this.speedLines.material as THREE.MeshBasicMaterial;
-    mat.opacity = this.cameraMode === 'chase' ? Math.max(0, (speedK - 0.6) * 0.7) + (p.nitroOn ? 0.55 : 0) : 0;
-    mat.color.setHex(p.nitroOn ? 0x9fdcff : 0xffffff);
-    this.speedLines.position.z = (this.speedLines.position.z + p.speed * dt * 0.8) % 30;
+    // Blur builds from about 90 km/h and jumps with the nitro.
+    const wanted = this.cameraMode === 'chase' && p.state === 'riding' ? Math.max(0, speedK - 0.33) * 0.3 + (p.nitroOn ? 0.1 : 0) : 0;
+    this.blurAmount += (wanted - this.blurAmount) * Math.min(1, dt * 5);
 
     // Keep the sun's shadow box centred on the player.
     const w = this.world;
@@ -495,7 +546,25 @@ export class View {
     if (this.bloom) this.bloom.enabled = this.cameraMode !== 'attract';
     if (this.composer && this.effects) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
+    if (this.graphics !== 'low' && !this.calm.matches) this.drawSpeedBlur();
     this.adaptResolution(dt);
+  }
+
+  private drawSpeedBlur() {
+    const p = this.sim.player;
+    const track = this.sim.track;
+    const toScreen = (s: number, x: number, up: number, out: THREE.Vector2) => {
+      const w = track.worldAt(s, x, this.tmp);
+      const v = new THREE.Vector3(w.x, w.y + up, w.z).project(this.camera);
+      return out.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5);
+    };
+    const i = this.sim.riders.indexOf(p);
+    this.speedBlur.render(
+      this.renderer,
+      this.blurAmount,
+      toScreen(this.riderS(i) + 90, 0, 1, new THREE.Vector2()),
+      toScreen(this.riderS(i), this.riderX(i), 0.85, new THREE.Vector2()),
+    );
   }
 
   /** Confetti over the finish line. */
