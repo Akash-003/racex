@@ -8,7 +8,7 @@ await page.goto('http://localhost:4173/?track=coast');
 await page.waitForFunction(() => window.__racex?.mode === 'menu', null, { timeout: 60000 });
 const cdp = await page.context().newCDPSession(page);
 await cdp.send('Profiler.enable'); await cdp.send('Profiler.start');
-for (let i = 0; i < 4; i++) {
+for (let i = 0; i < 7; i++) {
   console.log(await page.evaluate(async () => {
     const v = window.__racex.view; const t0 = performance.now();
     document.querySelector('#trk-next').click();

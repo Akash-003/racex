@@ -24,7 +24,7 @@ export interface TrackSample {
 /** Metres of road after the finish line. */
 export const FINISH_RUNOFF = 400;
 
-export type TrackTheme = 'coast' | 'canyon';
+export type TrackTheme = 'coast' | 'canyon' | 'forest' | 'alpine' | 'city';
 
 export class Track {
   readonly samples: TrackSample[] = [];
@@ -145,6 +145,94 @@ export function redCanyon(): Track {
   return t;
 }
 
+/** Timber Valley: about 6.5 km of long, flowing bends between wooded hills. */
+export function timberValley(): Track {
+  const R = (radius: number) => 1 / radius;
+  const t = new Track([
+    { length: 340, curve: 0, hill: 0 },
+    { length: 320, curve: R(260), hill: 5 },
+    { length: 300, curve: -R(220), hill: -6 },
+    { length: 260, curve: 0, hill: 7 },
+    { length: 280, curve: -R(190), hill: 0 },
+    { length: 260, curve: R(170), hill: -8 },
+    { length: 420, curve: 0, hill: -5 },
+    { length: 300, curve: R(240), hill: 9 },
+    { length: 200, curve: -R(130), hill: 3 },
+    { length: 200, curve: R(140), hill: -4 },
+    { length: 380, curve: 0, hill: 10 },
+    { length: 340, curve: -R(280), hill: -9 },
+    { length: 240, curve: R(180), hill: 0 },
+    { length: 300, curve: 0, hill: -6 },
+    { length: 260, curve: -R(160), hill: 5 },
+    { length: 300, curve: R(210), hill: 4 },
+    { length: 360, curve: 0, hill: -7 },
+    { length: 280, curve: R(200), hill: 0 },
+    { length: 260, curve: -R(170), hill: 6 },
+    { length: 700, curve: 0, hill: 0 },
+  ]);
+  t.theme = 'forest';
+  return t;
+}
+
+/** Frost Pass: about 5.5 km over a snowbound pass: tight bends, a long climb and a fast descent. */
+export function frostPass(): Track {
+  const R = (radius: number) => 1 / radius;
+  const t = new Track([
+    { length: 280, curve: 0, hill: 4 },
+    { length: 200, curve: R(110), hill: 14 },
+    { length: 180, curve: -R(80), hill: 12 },
+    { length: 220, curve: 0, hill: 16 },
+    { length: 180, curve: -R(95), hill: 12 },
+    { length: 200, curve: R(85), hill: 14 },
+    { length: 260, curve: 0, hill: 18 },
+    { length: 240, curve: R(150), hill: 10 },
+    { length: 160, curve: -R(75), hill: 6 },
+    { length: 160, curve: R(75), hill: 0 },
+    { length: 300, curve: 0, hill: -10 },
+    { length: 220, curve: -R(120), hill: -16 },
+    { length: 200, curve: R(100), hill: -14 },
+    { length: 320, curve: 0, hill: -22 },
+    { length: 200, curve: -R(90), hill: -10 },
+    { length: 220, curve: R(130), hill: -14 },
+    { length: 260, curve: 0, hill: -12 },
+    { length: 200, curve: R(95), hill: -6 },
+    { length: 220, curve: -R(110), hill: -8 },
+    { length: 300, curve: -R(260), hill: 0 },
+    { length: 640, curve: 0, hill: 0 },
+  ]);
+  t.theme = 'alpine';
+  return t;
+}
+
+/** Midnight City: about 6 km of downtown expressway, nearly flat, with long straights and hard corners. */
+export function midnightCity(): Track {
+  const R = (radius: number) => 1 / radius;
+  const t = new Track([
+    { length: 420, curve: 0, hill: 0 },
+    { length: 200, curve: R(120), hill: 0 },
+    { length: 380, curve: 0, hill: 5 },
+    { length: 180, curve: -R(100), hill: 0 },
+    { length: 300, curve: 0, hill: -5 },
+    { length: 200, curve: -R(130), hill: 0 },
+    { length: 460, curve: 0, hill: 0 },
+    { length: 200, curve: R(110), hill: 4 },
+    { length: 260, curve: 0, hill: 0 },
+    { length: 220, curve: R(140), hill: -4 },
+    { length: 340, curve: 0, hill: 0 },
+    { length: 180, curve: -R(95), hill: 0 },
+    { length: 180, curve: R(105), hill: 3 },
+    { length: 480, curve: 0, hill: 0 },
+    { length: 220, curve: -R(150), hill: -3 },
+    { length: 300, curve: 0, hill: 0 },
+    { length: 200, curve: R(115), hill: 0 },
+    { length: 260, curve: 0, hill: 4 },
+    { length: 200, curve: -R(125), hill: -4 },
+    { length: 760, curve: 0, hill: 0 },
+  ]);
+  t.theme = 'city';
+  return t;
+}
+
 export interface TrackInfo {
   id: string;
   name: string;
@@ -154,5 +242,8 @@ export interface TrackInfo {
 
 export const TRACKS: TrackInfo[] = [
   { id: 'coast', name: 'Coastal Highway', blurb: 'Fast sweepers above the sea', build: coastalHighway },
+  { id: 'forest', name: 'Timber Valley', blurb: 'Flowing bends through misty pines', build: timberValley },
   { id: 'canyon', name: 'Red Canyon', blurb: 'Tight bends through a desert gorge', build: redCanyon },
+  { id: 'alpine', name: 'Frost Pass', blurb: 'A snowbound climb and a fast way down', build: frostPass },
+  { id: 'city', name: 'Midnight City', blurb: 'Downtown straights under the lights', build: midnightCity },
 ];

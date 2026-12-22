@@ -21,7 +21,9 @@ kinds.forEach((k, i) => {
   s.add(car.root);
 });
 const cam = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
-if (view === 'front') cam.position.set(4, 4, 16); else cam.position.set(-4, 4, -16);
-cam.lookAt(0, 1, 0);
+const one = new URLSearchParams(location.search).get('at');
+if (one) { cam.fov = 30; cam.updateProjectionMatrix(); const x = (Number(one) - 3) * 3.4; cam.position.set(x + 7, 2.4, view === 'front' ? 9 : -9); cam.lookAt(x + 1.7, 0.8, 0); }
+else if (view === 'front') cam.position.set(4, 4, 16); else cam.position.set(-4, 4, -16);
+if (!one) cam.lookAt(0, 1, 0);
 r.render(s, cam);
 (window as unknown as { done: boolean }).done = true;

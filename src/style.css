@@ -32,7 +32,8 @@ h2 { margin: 0; font: 600 60px/0.95 var(--display); text-transform: uppercase; }
 /* Loading */
 .loading { z-index: 30; background: #08090a; overflow: hidden; }
 .loading.gone { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.9s ease, visibility 0s 0.9s; }
-.keyart { position: absolute; inset: 0; background: center / cover no-repeat; animation: push-in 24s ease-out both; }
+.keyart { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity 0.6s ease; animation: push-in 24s ease-out both; }
+.keyart.on { opacity: 1; }
 .keyart::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(5, 6, 7, 0.92), rgba(5, 6, 7, 0) 46%), linear-gradient(180deg, rgba(5, 6, 7, 0.55), rgba(5, 6, 7, 0) 26%); }
 @keyframes push-in { from { transform: scale(1); } to { transform: scale(1.07); } }
 .loading .logo { position: absolute; top: calc(var(--edge) + var(--safe-t)); left: calc(var(--edge) + var(--safe-l)); }

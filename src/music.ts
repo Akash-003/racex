@@ -14,6 +14,9 @@ export interface Song {
 export const SONGS: Record<string, Song> = {
   coast: { bpm: 144, root: 40, bars: [0, 0, 8, 10, 0, 3, 5, 7], seed: 31 },
   canyon: { bpm: 126, root: 38, bars: [0, 1, 0, -2, 0, 5, 3, 1], seed: 77 },
+  forest: { bpm: 136, root: 43, bars: [0, 0, 5, 3, 0, 0, 7, 5], seed: 112 },
+  alpine: { bpm: 152, root: 37, bars: [0, 8, 3, 10, 0, 8, 5, 7], seed: 205 },
+  city: { bpm: 118, root: 41, bars: [0, 0, 3, 3, 8, 8, 10, 7], seed: 349 },
 };
 
 const PENTA = [0, 3, 5, 7, 10, 12, 15];

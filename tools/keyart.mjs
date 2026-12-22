@@ -34,6 +34,7 @@ const url = await page.evaluate((variant) => {
   c.position.set(o.x + Math.sin(h) * V.dist, o.y + V.up, o.z + Math.cos(h) * V.dist);
   c.lookAt(o.x + Math.cos(h) * V.side, o.y + 0.72, o.z - Math.sin(h) * V.side);
   c.updateMatrixWorld();
+  view.world.headlight?.set(p.s, p.x);
   view.world.update(0.01, c);
   view.renderer.setPixelRatio(1.5); view.composer.setPixelRatio(1.5); view.renderer.setSize(1920, 1080, false); view.composer.setSize(1920, 1080);
   view.composer.render(0.016);

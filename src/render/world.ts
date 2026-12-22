@@ -5,6 +5,7 @@ import { ROAD_HALF_WIDTH, SHOULDER, Track, type TrackTheme } from '../sim/track'
 import { Rng } from '../sim/sim';
 import type { Assets, Impostor, PbrSet } from './assets';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { buildLand, Land, LAMP_GAP, nightLights, nightSky, snowMaterial } from './lands';
 import { checkerTexture, bannerTexture, billboardTexture, asphaltTexture, cloudTexture } from './textures';
 
 // The coastal highway world: sunset sky, sea, hills rising to distant mountains,
@@ -26,12 +27,22 @@ interface Look {
   hemiGround: number;
   hemiIntensity: number;
   cloudOpacity: number;
+  /** Where the haze starts and ends, metres (phones see at most 2200 m). */
+  haze: [number, number];
+  /** Strength of the light reflected from the surroundings. */
+  ambient: number;
 }
 const LOOKS: Record<TrackTheme, Look> = {
   // Mid-morning over the sea, lighting the hills.
-  coast: { sunElevation: 30, sunAzimuth: 125, fog: 0xc8d4de, turbidity: 2, rayleigh: 1.1, sunColor: 0xfff0dc, sunIntensity: 2.6, hemiSky: 0xcfe0ff, hemiGround: 0x6a5040, hemiIntensity: 0.6, cloudOpacity: 0.6 },
+  coast: { sunElevation: 30, sunAzimuth: 125, fog: 0xc8d4de, turbidity: 2, rayleigh: 1.1, sunColor: 0xfff0dc, sunIntensity: 2.6, hemiSky: 0xcfe0ff, hemiGround: 0x6a5040, hemiIntensity: 0.6, cloudOpacity: 0.6, haze: [350, 3800], ambient: 0.65 },
   // Late afternoon in the desert: low warm sun raking across the canyon walls.
-  canyon: { sunElevation: 17, sunAzimuth: 70, fog: 0xe3bf98, turbidity: 5, rayleigh: 2.2, sunColor: 0xffcf96, sunIntensity: 2.9, hemiSky: 0xffe2c0, hemiGround: 0xa0603a, hemiIntensity: 1.15, cloudOpacity: 0.35 },
+  canyon: { sunElevation: 17, sunAzimuth: 70, fog: 0xe3bf98, turbidity: 5, rayleigh: 2.2, sunColor: 0xffcf96, sunIntensity: 2.9, hemiSky: 0xffe2c0, hemiGround: 0xa0603a, hemiIntensity: 1.15, cloudOpacity: 0.35, haze: [350, 3800], ambient: 0.65 },
+  // Early morning, with sun through the mist between the trees.
+  forest: { sunElevation: 24, sunAzimuth: 78, fog: 0xbccbc6, turbidity: 3.5, rayleigh: 1.2, sunColor: 0xffe8c4, sunIntensity: 2.5, hemiSky: 0xdde8ea, hemiGround: 0x3f452c, hemiIntensity: 0.7, cloudOpacity: 0.35, haze: [50, 1000], ambient: 0.55 },
+  // A cold, clear midday above the tree line.
+  alpine: { sunElevation: 24, sunAzimuth: 250, fog: 0xa9bfd9, turbidity: 1.2, rayleigh: 1.6, sunColor: 0xfff0dc, sunIntensity: 2.4, hemiSky: 0xc3d3ea, hemiGround: 0x8d99ab, hemiIntensity: 1.15, cloudOpacity: 0.6, haze: [160, 3000], ambient: 0.4 },
+  // Night: street lamps from above, city glow all round. The "sun" stands in for the lamps.
+  city: { sunElevation: 62, sunAzimuth: 160, fog: 0x141a2c, turbidity: 2, rayleigh: 1, sunColor: 0xffd9a6, sunIntensity: 1.1, hemiSky: 0x7f93c8, hemiGround: 0x3a3040, hemiIntensity: 1.05, cloudOpacity: 0, haze: [60, 1100], ambient: 1.35 },
 };
 export const FOG_COLOR = LOOKS.coast.fog;
 /** The scenery being built or shown; landHeight follows it. */
@@ -41,7 +52,7 @@ function hash(x: number, y: number) {
   const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return h - Math.floor(h);
 }
-function noise(x: number, y: number) {
+export function noise(x: number, y: number) {
   const ix = Math.floor(x);
   const iy = Math.floor(y);
   const fx = x - ix;
@@ -54,7 +65,7 @@ function noise(x: number, y: number) {
   const d = hash(ix + 1, iy + 1);
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
-function fbm(x: number, y: number) {
+export function fbm(x: number, y: number) {
   return noise(x, y) * 0.55 + noise(x * 2.1, y * 2.1) * 0.3 + noise(x * 4.3, y * 4.3) * 0.15;
 }
 
@@ -72,7 +83,7 @@ export function landHeight(s: number, x: number) {
   return -0.5 - Math.min(48, (d - 5) * 1.6) * (0.7 + 0.5 * fbm(s / 50, x / 30));
 }
 
-function smoothstep(a: number, b: number, t: number) {
+export function smoothstep(a: number, b: number, t: number) {
   const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
   return k * k * (3 - 2 * k);
 }
@@ -114,10 +125,10 @@ function canyonHeight(s: number, x: number) {
 }
 
 /** A strip following the track through a cross-section profile of (x, y) points. */
-function strip(
+export function strip(
   track: Track,
   profile: [number, number][],
-  opts: { land?: boolean; uv?: 'world' | 'road'; color?: (s: number, x: number, h: number) => THREE.Color | null; step?: number } = {},
+  opts: { land?: boolean | ((s: number, x: number) => number); uv?: 'world' | 'road'; color?: (s: number, x: number, h: number) => THREE.Color | null; step?: number } = {},
 ) {
   const step = opts.step ?? STEP;
   const rows = Math.floor(track.length / step) + 1;
@@ -131,7 +142,7 @@ function strip(
     for (let k = 0; k < cols; k++) {
       const [x, y] = profile[k]!;
       track.worldAt(s, x, p);
-      const h = opts.land ? landHeight(s, x) : y;
+      const h = typeof opts.land === 'function' ? opts.land(s, x) : opts.land ? landHeight(s, x) : y;
       const i = r * cols + k;
       pos[i * 3] = p.x;
       pos[i * 3 + 1] = p.y + h;
@@ -153,6 +164,18 @@ function strip(
       }
     }
   }
+  /** Seen from above, which way round a triangle's corners run. */
+  const turn = (a: number, b: number, c: number) =>
+    (pos[b * 3]! - pos[a * 3]!) * (pos[c * 3 + 2]! - pos[a * 3 + 2]!) - (pos[b * 3 + 2]! - pos[a * 3 + 2]!) * (pos[c * 3]! - pos[a * 3]!);
+  // At the start line the road is straight, so its first wide face shows the right way round.
+  const way = Math.sign(turn(0, cols - 1, cols));
+  const cuts = opts.land === true && THEME === 'coast';
+  // Faces squeezed to slivers go too: they show as thin lines in the sky.
+  const folded = (a: number, b: number, c: number) => {
+    if (!cuts) return false;
+    const width = Math.abs(profile[(b % cols)]![0] - profile[(a % cols)]![0]) || Math.abs(profile[(c % cols)]![0] - profile[(a % cols)]![0]);
+    return turn(a, b, c) * way < width * step * 0.12;
+  };
   const idx: number[] = [];
   for (let r = 0; r < rows - 1; r++) {
     for (let k = 0; k < cols - 1; k++) {
@@ -160,7 +183,9 @@ function strip(
       const b = a + 1;
       const d = a + cols;
       const e = d + 1;
-      idx.push(a, b, d, b, e, d);
+      // Far out on the inside of a bend the land folds back over itself: leave those faces out.
+      if (!folded(a, b, d)) idx.push(a, b, d);
+      if (!folded(b, e, d)) idx.push(b, e, d);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -174,15 +199,69 @@ function strip(
 
 export interface World {
   group: THREE.Group;
-  sky: Sky;
+  sky: THREE.Mesh;
   sun: THREE.DirectionalLight;
   sunDir: THREE.Vector3;
   water: Water | THREE.Mesh | null;
   clouds: THREE.Group;
   fogColor: number;
+  haze: [number, number];
+  ambient: number;
+  /** Night tracks: the player's place on the road, for the headlight's beam. */
+  headlight: THREE.Vector2 | null;
   track: Track;
   envMap: THREE.Texture;
   update(dt: number, camera: THREE.Camera): void;
+}
+
+/** Guard rail along one side of the road: a W-beam on posts. */
+export function guardRail(group: THREE.Group, track: Track, side: -1 | 1, shadows: boolean) {
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xaeb3ba, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.55, side: THREE.DoubleSide });
+  const rail = new THREE.Mesh(
+    strip(track, [
+      [side * E + side * 0.3, 0.48],
+      [side * E + side * 0.4, 0.56],
+      [side * E + side * 0.33, 0.64],
+      [side * E + side * 0.4, 0.72],
+      [side * E + side * 0.3, 0.8],
+    ]),
+    railMat,
+  );
+  rail.castShadow = true;
+  group.add(rail);
+  const postGeo = new THREE.BoxGeometry(0.1, 0.9, 0.16);
+  postGeo.translate(0, 0.42, 0);
+  const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x8d929b, metalness: 0.7, roughness: 0.5 }), Math.ceil(track.length / 4));
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3(1, 1, 1);
+  const p = { x: 0, y: 0, z: 0 };
+  let n = 0;
+  for (let s = 0; s < track.length; s += 4) {
+    track.worldAt(s, side * (E + 0.26), p);
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), track.headingAt(s));
+    m4.compose(v.set(p.x, p.y - 0.05, p.z), q, sc);
+    posts.setMatrixAt(n++, m4);
+  }
+  posts.count = n;
+  posts.castShadow = shadows;
+  group.add(posts);
+}
+
+/** Reflections and soft light: a real outdoor HDR photo, or city lights at night. Shared by the tracks that use it. */
+const envMaps = new WeakMap<THREE.WebGLRenderer, Map<boolean, THREE.Texture>>();
+function surroundings(renderer: THREE.WebGLRenderer, assets: Assets, night: boolean) {
+  let maps = envMaps.get(renderer);
+  if (!maps) envMaps.set(renderer, (maps = new Map()));
+  let map = maps.get(night);
+  if (!map) {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    map = night ? pmrem.fromScene(nightLights(), 0.03).texture : pmrem.fromEquirectangular(assets.envHdr).texture;
+    pmrem.dispose();
+    maps.set(night, map);
+  }
+  return map;
 }
 
 /** Smooth foliage edges via MSAA; phones render without MSAA, so they use plain alpha test. */
@@ -199,7 +278,9 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
 
   // Sky and sun
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - look.sunElevation), THREE.MathUtils.degToRad(look.sunAzimuth));
+  const night = THEME === 'city';
   const makeSky = () => {
+    if (night) return nightSky();
     const sky = new Sky();
     sky.scale.setScalar(4500);
     const u = sky.material.uniforms;
@@ -212,10 +293,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   };
   const sky = makeSky();
   group.add(sky);
-  // Lighting and reflections come from a real outdoor HDR photo (low sun over grassland).
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envMap = pmrem.fromEquirectangular(assets.envHdr).texture;
-  pmrem.dispose();
+  const envMap = surroundings(renderer, assets, night);
 
   const hemi = new THREE.HemisphereLight(look.hemiSky, look.hemiGround, look.hemiIntensity);
   group.add(hemi);
@@ -237,17 +315,18 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   group.add(sun, sun.target);
 
   // Road
+  const headlight = night ? new THREE.Vector2(-1000, 0) : null;
   const road = new THREE.Mesh(
     strip(track, [
       [-ROAD_HALF_WIDTH, 0],
       [ROAD_HALF_WIDTH, 0],
     ]),
-    roadMaterial(asphaltTexture(aniso), assets.pbr.asphalt, aniso),
+    roadMaterial(asphaltTexture(aniso), assets.pbr.asphalt, aniso, headlight),
   );
   road.receiveShadow = true;
   group.add(road);
   // Gravel verges with a kerb lip
-  const gravel = pbrMaterial(assets.pbr.gravel, 7, aniso, { color: canyon ? 0xe0b98e : 0xd8ccbb });
+  const gravel = THEME === 'alpine' ? snowMaterial(assets, aniso) : night ? pbrMaterial(assets.pbr.asphalt, 5, aniso, { color: 0xb8bcc8 }) : pbrMaterial(assets.pbr.gravel, 7, aniso, { color: canyon ? 0xe0b98e : THEME === 'forest' ? 0x9aa594 : 0xd8ccbb });
   for (const side of [-1, 1]) {
     const xs: [number, number][] =
       side < 0
@@ -266,9 +345,13 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     group.add(g);
   }
 
+  const land = THEME === 'coast' || canyon ? null : new Land(track);
+  const ground = (s: number, x: number) => (land ? land.height(s, x) : landHeight(s, x));
   let water: Water | THREE.Mesh | null = null;
   const waterNormals = assets.waterNormals;
+  let extra: ((dt: number, camera: THREE.Camera) => void) | null = null;
   if (canyon) buildCanyon(group, track, assets, aniso);
+  else if (land) extra = buildLand(group, land, assets, aniso, { ...opts, rng });
   else {
   // Terrain
   const grassTex = assets.grass;
@@ -346,38 +429,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   water.position.set(cx, minY - 32, cz);
   group.add(water);
 
-  // Guard rail along the cliff: a W-beam on posts
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xaeb3ba, metalness: 0.7, roughness: 0.42, envMapIntensity: 0.55, side: THREE.DoubleSide });
-  const rail = new THREE.Mesh(
-    strip(track, [
-      [-E - 0.3, 0.48],
-      [-E - 0.4, 0.56],
-      [-E - 0.33, 0.64],
-      [-E - 0.4, 0.72],
-      [-E - 0.3, 0.8],
-    ]),
-    railMat,
-  );
-  rail.castShadow = true;
-  group.add(rail);
-  const postGeo = new THREE.BoxGeometry(0.1, 0.9, 0.16);
-  postGeo.translate(0, 0.42, 0);
-  const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x8d929b, metalness: 0.7, roughness: 0.5 }), Math.ceil(track.length / 4));
-  const m4 = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const v = new THREE.Vector3();
-  const sc = new THREE.Vector3(1, 1, 1);
-  const p = { x: 0, y: 0, z: 0 };
-  let n = 0;
-  for (let s = 0; s < track.length; s += 4) {
-    track.worldAt(s, -E - 0.26, p);
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), track.headingAt(s));
-    m4.compose(v.set(p.x, p.y - 0.05, p.z), q, sc);
-    posts.setMatrixAt(n++, m4);
-  }
-  posts.count = n;
-  posts.castShadow = opts.shadows;
-  group.add(posts);
+  guardRail(group, track, -1, opts.shadows);
   }
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -397,7 +449,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   for (let s = 20; s < track.length; s += 40) {
     track.worldAt(s, E + 0.6, p);
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), track.headingAt(s));
-    m4.compose(v.set(p.x, p.y + landHeight(s, E + 0.6), p.z), q, sc);
+    m4.compose(v.set(p.x, p.y + ground(s, E + 0.6), p.z), q, sc);
     markers.setMatrixAt(n, m4);
     refl.setMatrixAt(n++, m4);
   }
@@ -407,14 +459,14 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   // Vegetation and rocks
   const detail = opts.mobile ? 0.55 : 1;
   if (canyon) scatterDesert(group, track, rng, detail, opts.shadows, assets);
-  else scatterVegetation(group, track, rng, detail, opts.shadows, assets);
+  else if (!land) scatterVegetation(group, track, rng, detail, opts.shadows, assets);
 
   // Billboards on the hillside
   const boardTex = [billboardTexture(0), billboardTexture(1), billboardTexture(2)];
   const legMat = new THREE.MeshStandardMaterial({ color: 0x51555e, metalness: 0.6, roughness: 0.5 });
   for (let i = 0, s = 380; s < track.finishLine - 200; s += 620, i++) {
     const g = new THREE.Group();
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.2), new THREE.MeshStandardMaterial({ map: boardTex[i % 3], roughness: 0.6, emissive: 0xffffff, emissiveMap: boardTex[i % 3], emissiveIntensity: 0.15 }));
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.2), new THREE.MeshStandardMaterial({ map: boardTex[i % 3], roughness: 0.6, emissive: 0xffffff, emissiveMap: boardTex[i % 3], emissiveIntensity: night ? 0.9 : 0.15 }));
     face.position.y = 5.2;
     const back = new THREE.Mesh(new THREE.BoxGeometry(9.3, 4.5, 0.2), legMat);
     back.position.set(0, 5.2, -0.12);
@@ -426,7 +478,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     }
     const x = E + 9;
     track.worldAt(s, x, p);
-    g.position.set(p.x, p.y + landHeight(s, x) - 0.3, p.z);
+    g.position.set(p.x, p.y + ground(s, x) - 0.3, p.z);
     // Face the oncoming riders, angled towards the road.
     g.rotation.y = track.headingAt(s) + Math.PI - 0.35;
     g.traverse((o) => (o.castShadow = opts.shadows));
@@ -445,7 +497,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     const beam = new THREE.Mesh(new THREE.BoxGeometry(E * 2, 1.6, 0.5), truss);
     beam.position.y = 7.4;
     const tex = bannerTexture(label);
-    const banner = new THREE.Mesh(new THREE.PlaneGeometry(E * 2 - 1.2, 1.4), new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12, roughness: 0.7 }));
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(E * 2 - 1.2, 1.4), new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: night ? 0.8 : 0.12, roughness: 0.7 }));
     banner.position.set(0, 7.4, -0.27);
     banner.rotation.y = Math.PI;
     const banner2 = banner.clone();
@@ -472,7 +524,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   // Clouds: soft sprites far away, kept around the camera like the sky.
   const clouds = new THREE.Group();
   const cloudTex = cloudTexture();
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; look.cloudOpacity && i < 16; i++) {
     const mat = new THREE.SpriteMaterial({ map: cloudTex, color: 0xffffff, transparent: true, opacity: look.cloudOpacity, fog: false, depthWrite: false });
     const sp = new THREE.Sprite(mat);
     const a = rng.range(0, Math.PI * 2);
@@ -489,9 +541,10 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     clouds.position.copy(camera.position);
     if (water instanceof Water) water.material.uniforms.time!.value += dt * 0.6;
     else if (water) waterNormals.offset.x += dt * 0.004;
+    extra?.(dt, camera);
   };
 
-  return { group, sky, sun, sunDir, water, clouds, envMap, fogColor: look.fog, track, update };
+  return { group, sky, sun, sunDir, water, clouds, envMap, fogColor: look.fog, haze: look.haze, ambient: look.ambient, headlight, track, update };
 }
 
 interface Part {
@@ -500,7 +553,7 @@ interface Part {
 }
 
 /** One variant of a scanned model, moved so its base sits at the origin. */
-function variant(gltf: GLTF, nodeName: string): Part[] {
+export function variant(gltf: GLTF, nodeName: string): Part[] {
   gltf.scene.updateMatrixWorld(true);
   const node = gltf.scene.getObjectByName(nodeName);
   if (!node) throw new Error(`model part missing: ${nodeName}`);
@@ -531,7 +584,7 @@ function variant(gltf: GLTF, nodeName: string): Part[] {
  * Two crossed, two-sided quads showing a baked photo of the plant. Normals lean outward and up
  * so the sun shades each side like a rounded crown instead of a flat card.
  */
-function impostor(imp: Impostor, tint = 1, segs = 2, cutoff = 0.32): Part[] {
+export function impostor(imp: Impostor, tint = 1, segs = 2, cutoff = 0.32): Part[] {
   return imp.views.map((tex, i) => {
     const pos: number[] = [];
     const nor: number[] = [];
@@ -580,7 +633,7 @@ function impostor(imp: Impostor, tint = 1, segs = 2, cutoff = 0.32): Part[] {
 }
 
 /** Collects placements for one variant, then becomes instanced meshes sharing them. */
-class Planting {
+export class Planting {
   readonly matrices: THREE.Matrix4[] = [];
   readonly colors: THREE.Color[] = [];
   constructor(readonly parts: Part[]) {}
@@ -684,7 +737,7 @@ function scatterVegetation(group: THREE.Group, track: Track, rng: Rng, detail: n
   for (const set of [firs, trees, ferns, rocks, grass]) for (const pl of set) pl.build(group, shadows);
 }
 
-function pbrMaterial(set: PbrSet, repeat: number, aniso: number, extra: THREE.MeshStandardMaterialParameters) {
+export function pbrMaterial(set: PbrSet, repeat: number, aniso: number, extra: THREE.MeshStandardMaterialParameters) {
   const t = (src: THREE.Texture) => {
     const c = src.clone();
     c.repeat.set(repeat, repeat);
@@ -699,7 +752,7 @@ function pbrMaterial(set: PbrSet, repeat: number, aniso: number, extra: THREE.Me
  * Road: the canvas carries lane paint, tyre wear and patches on neutral grey; the shader swaps
  * that grey for the scanned asphalt photo, tiled finely, so the paint stays crisp.
  */
-function roadMaterial(markings: THREE.Texture, set: PbrSet, aniso: number) {
+function roadMaterial(markings: THREE.Texture, set: PbrSet, aniso: number, headlight: THREE.Vector2 | null) {
   const tile = (src: THREE.Texture) => {
     const c = src.clone();
     c.repeat.set(5.6, 4.8); // about 2.5 m per tile (road UV: 14 m across, 12 m per unit along)
@@ -721,7 +774,25 @@ function roadMaterial(markings: THREE.Texture, set: PbrSet, aniso: number) {
         float paint = smoothstep(0.3, 0.45, max(diffuseColor.r, diffuseColor.g));
         diffuseColor.rgb = mix(det * (diffuseColor.rgb / 0.2158) * 0.42, diffuseColor.rgb, paint);`,
       );
+    if (!headlight) return;
+    // Pools of light under the street lamps (see LAMP_GAP) and the player's headlight beam.
+    sh.uniforms.uHead = { value: headlight };
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec2 uHead;').replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      {
+        float s = vMapUv.y * 24.0; float x = (vMapUv.x - 0.5) * ${(ROAD_HALF_WIDTH * 2).toFixed(1)};
+        float gap = ${LAMP_GAP.toFixed(1)};
+        vec2 a = vec2(mod(s + gap * 0.5, gap) - gap * 0.5, x - 5.0);
+        vec2 b = vec2(mod(s, gap) - gap * 0.5, x + 5.0);
+        float pool = exp(-dot(a, a) / 24.0) + exp(-dot(b, b) / 24.0);
+        float ahead = s - uHead.x - 2.0; float off = (x - uHead.y) / (1.2 + max(ahead, 0.0) * 0.16);
+        float beam = smoothstep(0.0, 5.0, ahead) * exp(-ahead / 26.0) * exp(-off * off);
+        totalEmissiveRadiance += diffuseColor.rgb * (vec3(1.0, 0.72, 0.42) * pool * 3.4 + vec3(0.9, 0.95, 1.0) * beam * 2.4);
+      }`,
+    );
   };
+  m.customProgramCacheKey = () => (headlight ? 'road-night' : 'road');
   return m;
 }
 

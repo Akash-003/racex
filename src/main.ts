@@ -37,7 +37,7 @@ let trackIdx = Math.max(0, TRACKS.findIndex((t) => t.id === (new URLSearchParams
 let track = trackFor(trackIdx);
 /** Prize money per finishing place. Harder tracks pay more. */
 const PRIZES = [1500, 1000, 700, 400, 250, 100];
-const PAY: Record<string, number> = { coast: 1, canyon: 1.3 };
+const PAY: Record<string, number> = { coast: 1, forest: 1.1, canyon: 1.3, alpine: 1.5, city: 1.4 };
 let cash = Math.max(0, Number(load('racex-cash')) || 0);
 const DIFF_ORDER: Difficulty[] = ['easy', 'normal', 'hard'];
 let difficulty: Difficulty = (DIFF_ORDER as string[]).includes(load('racex-diff') ?? '') ? (load('racex-diff') as Difficulty) : 'normal';
@@ -501,25 +501,8 @@ function chooseTrack(step: number) {
   save('racex-track', TRACKS[trackIdx]!.id);
   audio.setMusic(TRACKS[trackIdx]!.id, false);
   showTrack();
-  if (mode !== 'menu' || !view) return;
-  if (view.hasTrack(track)) newRace();
-  else void loadTrack();
-}
-/** First visit to a track: build it behind the loading screen. */
-async function loadTrack() {
-  const stop = showLoading();
-  progress(0.1);
-  setMode('loading');
-  // Let the loading screen reach the display before the heavy work starts.
-  await new Promise((r) => setTimeout(r, 120));
-  newRace();
-  view.cameraMode = 'attract';
-  progress(0.6);
-  await view.warmUp();
-  view.render(0);
-  progress(1);
-  await stop();
-  setMode('menu');
+  // Every track was built while the game loaded, so this is instant.
+  if (mode === 'menu' && view) newRace();
 }
 function showDifficulty() {
   document.querySelectorAll<HTMLButtonElement>('#diff button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.diff === difficulty)));
@@ -807,15 +790,34 @@ let loadShare = 0;
 function progress(share: number) {
   loadShare = share;
 }
+/** How long each track's picture shows before the next fades in. */
+const PICTURE_MS = 1000;
 /**
- * Dress the loading screen for the chosen track. Returns a function to call when loading is done:
- * it waits out the minimum time while the bar fills, or stops at once with `now`.
+ * Run the loading screen: the chosen track's picture first, then the other tracks', each fading
+ * into the next. Returns a function to call when loading is done: it waits out the minimum time
+ * while the bar fills, or stops at once with `now`.
  */
 function showLoading() {
-  const info = TRACKS[trackIdx]!;
-  const art = `./assets/ui/${info.id}.jpg`;
-  $('keyart').style.backgroundImage = `url(${art})`;
-  $('load-track').textContent = info.name;
+  const art = (i: number) => `./assets/ui/${TRACKS[i % TRACKS.length]!.id}.jpg`;
+  const layers = [$('keyart'), $('keyart-next')];
+  const ready = new Set<number>();
+  let at = trackIdx;
+  const show = (i: number, layer: number) => {
+    layers[layer]!.style.backgroundImage = `url(${art(i)})`;
+    layers[layer]!.classList.add('on');
+    layers[1 - layer]!.classList.remove('on');
+    $('load-track').textContent = TRACKS[i % TRACKS.length]!.name;
+  };
+  show(at, 0);
+  let front = 0;
+  const slides = setInterval(() => {
+    // Wait for a picture that is still downloading.
+    const next = (at + 1) % TRACKS.length;
+    if (start === Infinity || performance.now() - start < PICTURE_MS * 0.9 || !ready.has(next)) return;
+    at = next;
+    front = 1 - front;
+    show(at, front);
+  }, PICTURE_MS);
   let tip = Math.floor(Math.random() * TIPS.length);
   const nextTip = () => ($('loadtext').textContent = TIPS[tip++ % TIPS.length]!);
   nextTip();
@@ -825,7 +827,12 @@ function showLoading() {
   let start = Infinity;
   const img = new Image();
   img.onload = img.onerror = () => (start = Math.min(start, performance.now()));
-  img.src = art;
+  img.src = art(trackIdx);
+  TRACKS.forEach((_, i) => {
+    const pic = new Image();
+    pic.onload = () => ready.add(i);
+    pic.src = art(i);
+  });
   const draw = (share: number) => {
     $('loadbar').style.transform = `scaleX(${share})`;
     $('loadpct').textContent = String(Math.round(share * 100));
@@ -844,6 +851,7 @@ function showLoading() {
     if (share >= 1 && finish) {
       clearInterval(tick);
       clearInterval(tips);
+      clearInterval(slides);
       // Leave the full bar on screen for a beat.
       setTimeout(finish, 250);
     }
@@ -853,6 +861,7 @@ function showLoading() {
       if (now) {
         clearInterval(tick);
         clearInterval(tips);
+      clearInterval(slides);
         resolve();
       } else finish = resolve;
     });
@@ -861,7 +870,7 @@ async function boot() {
   setMode('loading');
   const stop = showLoading();
   try {
-    const assets = await loadAssets((share) => progress(share * 0.9));
+    const assets = await loadAssets((share) => progress(share * 0.5));
     // Trackside signs are drawn with the menu font, so give it a moment to arrive.
     await Promise.race([document.fonts.load('600 40px "Barlow Condensed"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => undefined);
     view = new View(sim, $<HTMLCanvasElement>('game'), { mobile, bloom: !mobile, shadows: !mobile, maxPixelRatio: mobile ? 1.5 : 2 }, assets);
@@ -869,13 +878,20 @@ async function boot() {
     // Draw once behind the loading screen, so it lifts onto a finished picture.
     await view.warmUp();
     view.render(0);
+    // Build the other tracks too, so changing track later needs no loading.
+    const others = TRACKS.map((_, i) => i).filter((i) => i !== trackIdx);
+    for (const [k, i] of others.entries()) {
+      progress(0.5 + (0.5 * (k + 1)) / (others.length + 1));
+      // A short rest between tracks keeps the pictures fading smoothly.
+      await new Promise((r) => setTimeout(r, 60));
+      await view.prepare(trackFor(i));
+    }
+    view.render(0);
     progress(1);
     await stop();
     setMode('menu');
     last = performance.now();
     requestAnimationFrame(frame);
-    // Have the other tracks' loading pictures ready.
-    for (const t of TRACKS) new Image().src = `./assets/ui/${t.id}.jpg`;
   } catch (err) {
     void stop(true);
     $('loadtext').textContent = 'Could not load the game. Check your connection and reload.';

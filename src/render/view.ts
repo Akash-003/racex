@@ -220,9 +220,33 @@ export class View {
   /** Built tracks are kept: rebuilding one means uploading and compiling everything again. */
   private worlds = new Map<Track, World>();
 
-  /** True if switching to this track is instant. */
-  hasTrack(track: Track) {
-    return this.worlds.has(track);
+  /** Build a track ahead of time and draw it once, so showing it later is instant. */
+  async prepare(track: Track) {
+    if (this.worlds.has(track)) return;
+    const shown = this.world;
+    this.show(track);
+    // Everything must be drawn, wherever the camera is, for its data to reach the graphics card.
+    const culled: THREE.Object3D[] = [];
+    this.world.group.traverse((o) => {
+      if (o.frustumCulled) culled.push(o);
+      o.frustumCulled = false;
+    });
+    await this.warmUp();
+    this.render(0);
+    for (const o of culled) o.frustumCulled = true;
+    this.show(shown.track);
+  }
+
+  /** Swap the scenery. */
+  private show(track: Track) {
+    const old = this.world;
+    this.scene.remove(old.group);
+    // One shadow map at a time is enough.
+    old.sun.shadow.map?.dispose();
+    old.sun.shadow.map = null;
+    this.world = this.buildScenery(track);
+    this.setEffects(this.effects);
+    this.frameTimes.length = 0;
   }
 
   /** Compile the shaders for what is on screen without freezing the page. */
@@ -237,9 +261,9 @@ export class View {
 
   private buildScenery(track: Track) {
     const world = this.worlds.get(track) ?? buildWorld(track, this.renderer, this.assets, { shadows: this.quality.shadows, mobile: this.quality.mobile });
-    this.scene.fog = new THREE.Fog(world.fogColor, 350, this.quality.mobile ? 2200 : 3800);
+    this.scene.fog = new THREE.Fog(world.fogColor, world.haze[0], this.quality.mobile ? Math.min(2200, world.haze[1]) : world.haze[1]);
     this.scene.environment = world.envMap;
-    this.scene.environmentIntensity = 0.65;
+    this.scene.environmentIntensity = world.ambient;
     // Turn the photo so its sun lines up with the scene's sun.
     this.scene.environmentRotation.y = Math.atan2(world.sunDir.z, world.sunDir.x);
     this.scene.add(world.group);
@@ -249,10 +273,7 @@ export class View {
 
   reset(sim: RaceSim) {
     if (sim.track !== this.world.track) {
-      this.scene.remove(this.world.group);
-      this.world = this.buildScenery(sim.track);
-      this.setEffects(this.effects);
-      this.frameTimes.length = 0;
+      this.show(sim.track);
     }
     this.sim = sim;
     this.prev = new Float64Array(0);
@@ -564,6 +585,10 @@ export class View {
       this.placeOnTrack(m.root, this.mix(this.prev[o], c.s), this.mix(this.prev[o + 1], c.x), c.speed < 0 ? Math.PI : 0);
     });
     this.updateCamera(dt);
+    if (this.world.headlight) {
+      const pi = this.sim.riders.indexOf(this.sim.player);
+      this.world.headlight.set(this.riderS(pi), this.riderX(pi));
+    }
     this.world.update(dt, this.camera);
     this.particles.update(dt);
 
