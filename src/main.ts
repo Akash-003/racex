@@ -518,7 +518,7 @@ async function loadTrack() {
   await view.warmUp();
   view.render(0);
   progress(1);
-  stop();
+  await stop();
   setMode('menu');
 }
 function showDifficulty() {
@@ -801,20 +801,61 @@ const TIPS = [
   'The Roadster takes hits that put lighter bikes down.',
   'Parts from the bike shop stay on the bike you bought them for.',
 ];
+/** The loading screen stays up at least this long, so its picture and tip can be taken in. */
+const LOADING_MIN_MS = 4000;
+let loadShare = 0;
 function progress(share: number) {
-  $('loadbar').style.transform = `scaleX(${share})`;
-  $('loadpct').textContent = String(Math.round(share * 100));
+  loadShare = share;
 }
-/** Dress the loading screen for the chosen track; returns a function that stops the tips. */
+/**
+ * Dress the loading screen for the chosen track. Returns a function to call when loading is done:
+ * it waits out the minimum time while the bar fills, or stops at once with `now`.
+ */
 function showLoading() {
   const info = TRACKS[trackIdx]!;
-  $('keyart').style.backgroundImage = `url(./assets/ui/${info.id}.jpg)`;
+  const art = `./assets/ui/${info.id}.jpg`;
+  $('keyart').style.backgroundImage = `url(${art})`;
   $('load-track').textContent = info.name;
   let tip = Math.floor(Math.random() * TIPS.length);
   const nextTip = () => ($('loadtext').textContent = TIPS[tip++ % TIPS.length]!);
   nextTip();
   const tips = setInterval(nextTip, 5000);
-  return () => clearInterval(tips);
+  progress(0);
+  // The clock starts once the picture is there to look at.
+  let start = Infinity;
+  const img = new Image();
+  img.onload = img.onerror = () => (start = Math.min(start, performance.now()));
+  img.src = art;
+  const draw = (share: number) => {
+    $('loadbar').style.transform = `scaleX(${share})`;
+    $('loadpct').textContent = String(Math.round(share * 100));
+  };
+  let shown = 0;
+  draw(0);
+  let finish: (() => void) | null = null;
+  const tick = setInterval(() => {
+    const waited = Math.max(0, performance.now() - start) / LOADING_MIN_MS;
+    // The bar never runs ahead of the real loading, nor of the minimum time.
+    const share = Math.max(shown, Math.min(loadShare, waited, 1));
+    if (share !== shown) {
+      shown = share;
+      draw(share);
+    }
+    if (share >= 1 && finish) {
+      clearInterval(tick);
+      clearInterval(tips);
+      // Leave the full bar on screen for a beat.
+      setTimeout(finish, 250);
+    }
+  }, 50);
+  return (now = false) =>
+    new Promise<void>((resolve) => {
+      if (now) {
+        clearInterval(tick);
+        clearInterval(tips);
+        resolve();
+      } else finish = resolve;
+    });
 }
 async function boot() {
   setMode('loading');
@@ -829,14 +870,14 @@ async function boot() {
     await view.warmUp();
     view.render(0);
     progress(1);
+    await stop();
     setMode('menu');
     last = performance.now();
     requestAnimationFrame(frame);
-    stop();
     // Have the other tracks' loading pictures ready.
     for (const t of TRACKS) new Image().src = `./assets/ui/${t.id}.jpg`;
   } catch (err) {
-    stop();
+    void stop(true);
     $('loadtext').textContent = 'Could not load the game. Check your connection and reload.';
     console.error(err);
   }

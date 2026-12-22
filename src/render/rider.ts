@@ -58,56 +58,75 @@ function ik(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D, t
 }
 
 /**
- * One-piece race leathers painted over the model's own texture: a dark leather base keeps the
- * texture's creases, the torso, shoulders and outer thighs carry the team colour, with a white
- * waist band and knee sliders, and black gloves and boots. Zones are picked in the model's
- * bind pose (Z up, centimetres), so they stay put as the rider moves.
+ * Team paint for the rider's suit, helmet and boots. The model's textures are masks (see
+ * tools/rider/textures.py), and the suit's panels are picked in the bind pose (metres, Y up,
+ * facing +z), so they stay put as the rider moves.
  */
-function leathers(src: THREE.MeshStandardMaterial, color: number) {
-  const mat = new THREE.MeshPhysicalMaterial();
-  THREE.MeshStandardMaterial.prototype.copy.call(mat, src);
-  mat.color.setHex(0xffffff);
-  mat.roughness = 0.42;
-  mat.metalness = 0.0;
-  mat.clearcoat = 0.2;
-  mat.clearcoatRoughness = 0.45;
-  mat.envMapIntensity = 0.5;
-  const uTeam = { value: new THREE.Color(color).multiplyScalar(0.72) };
+const PAINT: Record<string, { rough: number; clearcoat: number; code: string }> = {
+  suit: {
+    rough: 0.56,
+    clearcoat: 0.15,
+    code: `
+      float x = abs(vBind.x); float y = vBind.y; float z = vBind.z;
+      // Distance down the arm from the shoulder joint, for the A-shaped bind pose
+      float arm = dot(vec2(x - 0.178, y - 1.465), vec2(0.546, -0.838));
+      float off = dot(vec2(x - 0.178, y - 1.465), vec2(0.838, 0.546));
+      float onArm = step(0.0, arm) * max(step(-0.085, off), step(0.3, x));
+      vec3 black = vec3(0.016, 0.017, 0.02);
+      vec3 c = black;
+      // Chest and back, cut in a V that rises towards the sides
+      float chest = (1.0 - onArm) * step(1.24 + x * 0.55, y);
+      // Shoulders and upper arms, with a slanted cuff above the elbow
+      float sleeve = onArm * step(arm, 0.17);
+      // A flash down the outside of each leg
+      float leg = (1.0 - onArm) * step(y, 0.98) * step(0.3, y) * step(0.155 + (y - 0.6) * 0.03, x);
+      c = mix(c, uTeam, max(max(chest, sleeve), leg));
+      // Piping under the chest and round the sleeve
+      float piping = (1.0 - onArm) * step(1.205 + x * 0.55, y) * step(y, 1.24 + x * 0.55) * step(1.1, y);
+      float cuff = onArm * step(0.17, arm) * step(arm, 0.19);
+      c = mix(c, uTrim, max(piping, cuff));
+      c = mix(c, vec3(0.8), (1.0 - onArm) * step(0.53, y) * step(y, 0.6) * step(0.04, z) * step(0.08, x)); // knee sliders
+      c = mix(c, black, step(0.36, arm) * onArm); // gloves
+      c = mix(c, black, step(y, 0.24) * (1.0 - onArm)); // boot shafts
+      diffuseColor.rgb = c * tex.r;`,
+  },
+  helmet: {
+    rough: 0.3,
+    clearcoat: 1,
+    code: `
+      paintVisor = smoothstep(0.3, 0.7, tex.b);
+      vec3 c = mix(uTeam * tex.r, uTrim, tex.g);
+      diffuseColor.rgb = mix(c, vec3(0.006, 0.007, 0.009), paintVisor);`,
+  },
+  boots: {
+    rough: 0.5,
+    clearcoat: 0.3,
+    code: `diffuseColor.rgb = mix(vec3(0.018) * tex.r, uTrim * 0.8, tex.g);`,
+  },
+};
+
+function paint(src: THREE.MeshStandardMaterial, color: number) {
+  const look = PAINT[src.name]!;
+  const mat = new THREE.MeshPhysicalMaterial({ map: src.map, side: src.side, roughness: look.rough, clearcoat: look.clearcoat, clearcoatRoughness: look.clearcoat === 1 ? 0.04 : 0.45, envMapIntensity: src.name === 'helmet' ? 1 : 0.6 });
+  // The maps hold masks, not colours.
+  mat.map!.colorSpace = THREE.NoColorSpace;
+  const uTeam = { value: new THREE.Color(color).multiplyScalar(0.75) };
+  // White trim, or red on a white suit.
+  const pale = Math.min(uTeam.value.r, uTeam.value.g, uTeam.value.b) > 0.45;
+  const uTrim = { value: pale ? new THREE.Color(0xe10f21).multiplyScalar(0.8) : new THREE.Color().setScalar(0.8) };
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTeam = uTeam;
+    sh.uniforms.uTrim = uTrim;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBind;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBind = position;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;\nuniform vec3 uTeam;')
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        {
-          float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          float detail = 0.65 + 0.7 * lum;
-          float x = abs(vBind.x); float y = vBind.y; float z = vBind.z;
-          vec3 leather = vec3(0.018, 0.019, 0.022) * detail;
-          // Torso and shoulders, tapering down the upper arms
-          float torso = step(102.0, z) * step(z, 150.0) * step(x, 21.0);
-          float shoulder = step(128.0, z) * step(z, 152.0) * step(x, 52.0) * step(z, 150.0 - (x - 21.0) * 0.4 + 10.0);
-          // Outer thighs and calves: a team-colour flash down the side of each leg
-          float legSide = step(22.0, z) * step(z, 95.0) * step(13.0, x);
-          float team = max(max(torso, shoulder), legSide);
-          vec3 c = mix(leather, uTeam * detail, team);
-          // White waist band and knee sliders
-          float waist = step(96.0, z) * step(z, 102.0) * step(x, 22.0);
-          float knee = step(46.0, z) * step(z, 54.0) * step(y, -7.0) * step(5.0, x);
-          c = mix(c, vec3(0.86) * detail, max(waist, knee));
-          // Black gloves and boots
-          float glove = step(68.0, x);
-          float boot = step(z, 18.0);
-          c = mix(c, vec3(0.012) * detail, max(glove, boot));
-          diffuseColor.rgb = c;
-        }`,
-      );
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBind;\nuniform vec3 uTeam;\nuniform vec3 uTrim;\nfloat paintVisor = 0.0;')
+      .replace('#include <map_fragment>', `{ vec3 tex = texture2D(map, vMapUv).rgb; ${look.code} }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.06, paintVisor);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.6, paintVisor);');
   };
-  mat.customProgramCacheKey = () => 'leathers';
+  mat.customProgramCacheKey = () => `rider-${src.name}`;
   return mat;
 }
 
@@ -139,38 +158,6 @@ export type RiderAction =
   | { kind: 'run' }
   | { kind: 'celebrate'; t: number };
 
-/**
- * Part of a full-face helmet: a round crown that stays wide down to the jaw, with the chin bar
- * pushed forward. `a` runs around the head (0 is the front), `y` from the crown (1) down.
- */
-function helmetPatch(r: number, a0: number, a1: number, y0: number, y1: number) {
-  const cols = Math.max(6, Math.ceil(Math.abs(a1 - a0) * 9));
-  const rows = Math.max(4, Math.ceil(Math.abs(y0 - y1) * 22));
-  const pos: number[] = [];
-  const index: number[] = [];
-  const t0 = Math.acos(y0);
-  const t1 = Math.acos(y1);
-  for (let i = 0; i <= rows; i++) {
-    const y = Math.cos(t0 + ((t1 - t0) * i) / rows);
-    const wide = y > 0 ? Math.sqrt(1 - y * y) : Math.cbrt(1 + y * y * y);
-    for (let k = 0; k <= cols; k++) {
-      const a = a0 + ((a1 - a0) * k) / cols;
-      const front = Math.max(0, Math.cos(a));
-      const chin = 0.17 * front ** 3 * Math.exp(-(((y + 0.5) / 0.3) ** 2));
-      pos.push(Math.sin(a) * wide * 0.88 * r, y * r, (Math.cos(a) * wide * 1.06 + chin) * r);
-      if (i < rows && k < cols) {
-        const p = i * (cols + 1) + k;
-        index.push(p, p + cols + 1, p + 1, p + 1, p + cols + 1, p + cols + 2);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(index);
-  g.computeVertexNormals();
-  return g;
-}
-
 export class RiderRig {
   readonly root: THREE.Group;
   private bones: Bones;
@@ -187,15 +174,13 @@ export class RiderRig {
   constructor(gltf: GLTF, color: number) {
     const model = SkeletonUtils.clone(gltf.scene) as THREE.Group;
     this.root = new THREE.Group();
-    // The figure is modelled facing -z; the bikes and every pose here face +z.
-    model.rotation.y += Math.PI;
     this.root.add(model);
     model.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
       if (m.isSkinnedMesh) {
         m.castShadow = true;
         m.frustumCulled = false;
-        m.material = /visor/i.test(m.name) ? (m.material as THREE.Material).clone() : leathers(m.material as THREE.MeshStandardMaterial, color);
+        m.material = paint(m.material as THREE.MeshStandardMaterial, color);
       }
     });
     const find = (n: string) => {
@@ -234,7 +219,6 @@ export class RiderRig {
     const b = this.bones;
     this.len = { arm: dist(b.armL, b.foreL), fore: dist(b.foreL, b.handL), thigh: dist(b.thighL, b.shinL), shin: dist(b.shinL, b.footL) };
     b.hips.getWorldPosition(this.hipsRest);
-    this.addHelmet(color);
     const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
     for (const [side, sign] of [['Left', -1], ['Right', 1]] as const) {
       const across = at(find(`${side}HandIndex1`)).sub(at(find(`${side}HandPinky1`))).normalize();
@@ -256,47 +240,6 @@ export class RiderRig {
     const run = gltf.animations.find((a) => /run/i.test(a.name))!;
     this.runAction = this.mixer.clipAction(run);
     this.idleAction = this.mixer.clipAction(gltf.animations.find((a) => /idle/i.test(a.name))!);
-  }
-
-  /** A glossy full-face race helmet with a mirrored visor, fixed to the head bone. */
-  private addHelmet(color: number) {
-    const head = this.bones.head;
-    const top = head.children.find((c) => /HeadTop/i.test(c.name));
-    const hp = head.getWorldPosition(new THREE.Vector3());
-    const tp = top ? top.getWorldPosition(new THREE.Vector3()) : hp.clone().add(new THREE.Vector3(0, 0.2, 0));
-    const headLen = hp.distanceTo(tp);
-    const helmet = new THREE.Group();
-    const shellMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(color).multiplyScalar(0.82), metalness: 0.2, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.04 });
-    const r = headLen * 0.52;
-    const dark = new THREE.MeshPhysicalMaterial({ color: 0x0d0e10, roughness: 0.45, clearcoat: 0.6 });
-    const smoke = new THREE.MeshPhysicalMaterial({ color: 0x07090c, metalness: 0.85, roughness: 0.07, clearcoat: 1 });
-    const add = (mat: THREE.Material, a0: number, a1: number, y0: number, y1: number, scale = 1) => {
-      const m = new THREE.Mesh(helmetPatch(r * scale, a0, a1, y0, y1), mat);
-      m.castShadow = scale === 1;
-      helmet.add(m);
-    };
-    add(shellMat, -Math.PI, Math.PI, 1, -0.86);
-    add(dark, -1.3, 1.3, 0.47, -0.2, 1.006); // visor seal
-    add(smoke, -1.22, 1.22, 0.42, -0.15, 1.018); // visor
-    add(dark, -Math.PI, Math.PI, -0.72, -0.87, 1.008); // neck roll
-    add(dark, -0.3, 0.3, -0.42, -0.55, 1.01); // chin vent
-    for (const side of [-1, 1]) {
-      add(dark, side * 0.42 - 0.13, side * 0.42 + 0.13, 0.72, 0.6, 1.01); // brow vents
-      add(dark, Math.PI * side - side * 0.34, Math.PI * side - side * 0.22, 0.9, -0.55, 1.006); // twin rear stripes
-    }
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(r * 0.8, r * 0.07, r * 0.36), dark);
-    spoiler.position.set(0, r * 0.5, -r * 0.98);
-    spoiler.rotation.x = -0.45;
-    helmet.add(spoiler);
-    // Place in world space around the skull, then express that relative to the head bone.
-    const world = new THREE.Matrix4().compose(
-      hp.clone().lerp(tp, 0.55).add(new THREE.Vector3(0, 0, headLen * 0.05)),
-      new THREE.Quaternion(),
-      new THREE.Vector3(1, 1, 1),
-    );
-    const local = new THREE.Matrix4().copy(head.matrixWorld).invert().multiply(world).multiply(new THREE.Matrix4().makeScale(1, 1, 1));
-    local.decompose(helmet.position, helmet.quaternion, helmet.scale);
-    head.add(helmet);
   }
 
   private resetPose() {

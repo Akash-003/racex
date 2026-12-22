@@ -19,7 +19,7 @@ const actions: RiderAction[] = [{ kind: 'ride' }, { kind: 'punch', side: 1, t: 0
 actions.forEach((a, i) => {
   const models: ModelName[] = ['bmw', 'ducati', 'triple', 'bmw'];
   const bike = q.get('model') ? buildModelBike(assets.bikes[q.get('model') === 'all' ? models[i]! : (q.get('model') as ModelName)], q.get('model') === 'all' ? models[i]! : (q.get('model') as ModelName), [0xff3b6b, 0x36d6ff, 0xffa53b, 0xf5f5f5][i]!, 0x111111) : buildSportBike([0xff3b6b, 0x36d6ff, 0xffa53b, 0xf5f5f5][i]!, 0x111111, (['super', 'naked', 'tourer', 'super'] as const)[i], [0x16171a, 0xc9a04a, 0x6d727a, 0xc8202a][i]);
-  if (view === 'right') bike.root.position.z = (i - 1.5) * 2.6; else if (view === 'one' || view === 'prof' || view === 'front') { if (i) bike.root.visible = false; } else bike.root.position.x = (i - 1.5) * 2.6;
+  if (view === 'right') bike.root.position.z = (i - 1.5) * 2.6; else if (view === 'one' || view === 'prof' || view === 'rear' || view === 'front') { if (i) bike.root.visible = false; } else bike.root.position.x = (i - 1.5) * 2.6;
   s.add(bike.root);
   const rig = new RiderRig(gltf, [0xff3b6b, 0x36d6ff, 0xffa53b, 0xf5f5f5][i]!);
   if (q.get('norider')) return;
@@ -34,6 +34,7 @@ else if (view === 'right') { cam.position.set(14, 1.2, 0); }
 else if (view === 'one') { cam.position.set(2.2, 1.4, 1.8); }
 else if (view === 'prof') { cam.position.set(5.2, 0.85, 0); }
 else if (view === 'front') { cam.position.set(1.6, 1.2, 2.6); }
+else if (view === 'rear') { cam.position.set(-1.1, 1.7, -2.6); }
 else { cam.position.set(7, 3, 7); }
 if (view === 'right') { actions.length; } 
 cam.lookAt(0, 0.8, 0);

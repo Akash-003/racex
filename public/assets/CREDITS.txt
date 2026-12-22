@@ -1,6 +1,7 @@
 RaceX asset credits
 
-Rider model: "Soldier" (rigged with Adobe Mixamo), from the three.js examples (MIT licence), recoloured per rider.
+Rider: based on "Rider" (https://sketchfab.com/3d-models/rider-7c5da195bf6a4323a37390b299efba0c) by PropShop (https://sketchfab.com/syedabbas0815), licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/). Changed for RaceX: sponsor logos removed, repainted per rider, face removed, skeleton trimmed.
+Rider idle and run animations: "Soldier" (Adobe Mixamo), from the three.js examples (MIT licence), fitted to the new rider.
 Grass texture and water normal map: three.js examples (MIT licence), resized.
 Impact and skid sounds: Kenney "Starter Kit Racing" (CC0). The engine sound is synthesised in code.
 Everything else (bikes, cars, scenery, textures, UI) is generated in code for RaceX.
