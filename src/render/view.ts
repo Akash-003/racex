@@ -28,13 +28,13 @@ const RIVAL_TRIMS: { accent: number; rim: number }[] = [
   { accent: 0xf0c020, rim: 0xd0d4da },
 ];
 const RACE_NUMBERS = [21, 8, 64, 17, 52, 35];
-function bikeFor(r: Rider): SportBike {
-  const trim = r.isPlayer ? PLAYER_LOOK : RIVAL_TRIMS[r.id % RIVAL_TRIMS.length]!;
+function bikeFor(r: Rider, look: number): SportBike {
+  const trim = r.color === 0xf5f5f5 ? PLAYER_LOOK : RIVAL_TRIMS[look % RIVAL_TRIMS.length]!;
   if (MODELS) {
     const name = MODEL_FOR[r.bike.kind as BikeStyle];
     return buildModelBike(MODELS[name], name, r.color, trim.accent);
   }
-  return buildSportBike(r.color, trim.accent, r.bike.kind as BikeStyle, trim.rim, RACE_NUMBERS[r.id % RACE_NUMBERS.length]);
+  return buildSportBike(r.color, trim.accent, r.bike.kind as BikeStyle, trim.rim, RACE_NUMBERS[look % RACE_NUMBERS.length]);
 }
 import { buildCar, type CarModel } from './cars';
 import { RiderRig, type RiderAction } from './rider';
@@ -46,7 +46,7 @@ import { SpeedBlur } from './speedBlur';
 const TYRE_HALF_WIDTH = 0.09;
 
 interface RiderView {
-  kind: string;
+  color: number;
   bike: SportBike;
   rig: RiderRig;
   prevState: Rider['state'];
@@ -181,7 +181,7 @@ export class View {
       const rig = new RiderRig(assets.rider, r.color);
       this.scene.add(bike.root);
       rig.mount(bike);
-      this.riders.push({ bike, kind: r.bike.kind, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0, roll: 0, wreckT: 0, rest: restPose(bike) });
+      this.riders.push({ bike, color: r.color, rig, prevState: 'riding', slideYaw: 0, slideYawSpeed: 0, finishT: 0, roll: 0, wreckT: 0, rest: restPose(bike) });
     });
     this.fitTraffic();
     this.particles = new Particles(this.scene);
@@ -237,12 +237,15 @@ export class View {
     this.show(shown.track);
   }
 
-  /** Every machine you can pick, built once and kept. */
+  /** Every machine seen so far, by colour and type, built once and kept. */
   private garage = new Map<string, SportBike>();
+  /** Which trim and number go with each colour, wherever its rider starts. */
+  private looks = new Map<number, number>();
   private bikeOf(r: Rider) {
-    if (!r.isPlayer) return bikeFor(r);
-    let bike = this.garage.get(r.bike.kind);
-    if (!bike) this.garage.set(r.bike.kind, (bike = bikeFor(r)));
+    if (!this.looks.has(r.color)) this.looks.set(r.color, r.id);
+    const key = `${r.color}-${r.bike.kind}`;
+    let bike = this.garage.get(key);
+    if (!bike) this.garage.set(key, (bike = bikeFor(r, this.looks.get(r.color)!)));
     return bike;
   }
 
@@ -332,13 +335,15 @@ export class View {
     this.fitTraffic();
     this.prev = new Float64Array(0);
     this.shake = 0;
+    // The same colours race every time, but online they start in another order.
+    this.riders = sim.riders.map((r) => this.riders.find((v) => v.color === r.color)!);
     this.riders.forEach((v, i) => {
       const r = sim.riders[i]!;
-      if (v.kind !== r.bike.kind) {
-        // The player picked another machine: swap the model.
+      const bike = this.bikeOf(r);
+      if (v.bike !== bike) {
+        // Someone picked another machine: swap the model.
         this.scene.remove(v.bike.root);
-        v.bike = this.bikeOf(r);
-        v.kind = r.bike.kind;
+        v.bike = bike;
         v.rest = restPose(v.bike);
         this.scene.add(v.bike.root);
       }

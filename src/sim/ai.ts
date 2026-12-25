@@ -7,7 +7,9 @@ const CANDIDATE_X = [-5.2, -3.5, -1.75, 0, 1.75, 3.5, 5.2];
 
 /** Rival behaviour: hold a racing line, dodge traffic, and pick fights by temper. */
 export function aiControls(sim: RaceSim, r: Rider): Controls {
-  const player = sim.player;
+  // The police go after their target; rivals mind whoever is nearest. Offline both are you.
+  const cop = !!r.isCop;
+  const player = cop ? sim.quarry : sim.racers().reduce((a, b) => (Math.abs(b.s - r.s) < Math.abs(a.s - r.s) ? b : a));
   const sample = sim.track.sample(r.s);
 
   // 1. Choose a line: the candidate lane with the most clear road ahead.
@@ -43,7 +45,6 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   // 2. Fighters move in on the player when close; grudges make it more likely.
   const ds = player.s - r.s;
   const temper = Math.min(1, r.aggression + r.grudge);
-  const cop = !!r.isCop;
   // Caught you: pull up beside your bike and stop.
   if (cop && sim.busted) {
     return { steer: 0, throttle: 0, brake: 1, nitro: false, punch: false, kick: false };
@@ -78,7 +79,7 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
     for (const o of sim.riders) {
       if (o === r || o.state !== 'riding') continue;
       if (Math.abs(o.s - r.s) < 2.2 && Math.abs(o.x - r.x) < (r.weapon === 'none' ? 1.9 : 2.6)) {
-        const want = cop ? (o.isPlayer ? 0.012 : 0) : o.isPlayer ? temper * 0.014 : temper * 0.003;
+        const want = cop ? (o === player ? 0.012 : 0) : o.human ? temper * 0.014 : temper * 0.003;
         if (sim.rng.next() < want) {
           if (sim.rng.next() < 0.35) kick = true;
           else punch = true;

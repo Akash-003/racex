@@ -2,8 +2,10 @@ import { Audio } from './audio';
 import { Input } from './input/input';
 import { loadAssets } from './render/assets';
 import { View, type GraphicsLevel } from './render/view';
-import { BIKES, DIFFICULTY, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, tunedBike, type Upgrades } from './sim/sim';
+import { BIKES, DIFFICULTY, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, seatColor, tunedBike, type Upgrades } from './sim/sim';
 import { TRACKS, type Track } from './sim/track';
+import { RaceLink } from './net/race';
+import { cleanCode, cleanName, makeCode, Room, validCode, type RaceStart } from './net/room';
 import type { BikeKind, Difficulty, SimEvent } from './sim/types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -64,7 +66,7 @@ try {
 let sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty);
 const audio = new Audio();
 
-type Mode = 'loading' | 'menu' | 'shop' | 'settings' | 'racing' | 'paused' | 'finishing' | 'finished';
+type Mode = 'loading' | 'menu' | 'lobby' | 'shop' | 'settings' | 'racing' | 'paused' | 'finishing' | 'finished';
 let mode: Mode = 'loading';
 const STEP = 1 / 60;
 let acc = 0;
@@ -72,6 +74,9 @@ let last = performance.now();
 let finishDelay = 0;
 let lastCount = 4;
 let view: View;
+/** The online room you are in, and the race being ridden there. */
+let room: Room | null = null;
+let link: RaceLink | null = null;
 
 // ---------- HUD ----------
 const hud = {
@@ -99,7 +104,7 @@ function buildHud() {
   hud.track.innerHTML = '';
   dots = sim.riders.map((r) => {
     const d = document.createElement('div');
-    d.className = 'dot' + (r.isPlayer ? ' me' : r.isCop ? ' cop' : '');
+    d.className = 'dot' + (r.isPlayer ? ' me' : r.isCop ? ' cop' : r.human ? ' friend' : '');
     d.style.background = hex(r.color);
     hud.track.appendChild(d);
     return d;
@@ -160,12 +165,13 @@ function updateHud(dt: number) {
   const cop = sim.cop;
   dots[cop.id]!.style.display = chasing ? '' : 'none';
   audio.siren(chasing && mode === 'racing' ? Math.max(0.15, 1 - Math.abs(cop.s - p.s) / 220) : 0);
-  document.body.classList.toggle('cop-chase', chasing);
+  document.body.classList.toggle('cop-chase', chasing && sim.quarry === p);
 
-  // Name plates: only the two nearest rivals, skip any that would overlap
+  // Name plates: only the two nearest rivals, skip any that would overlap. Friends show from further off.
+  const range = (r: { human: boolean }) => (r.human ? 160 : 45);
   const cand = sim.riders
-    .map((r, i) => ({ r, i, sp: !r.isPlayer && r.state === 'riding' && Math.abs(r.s - p.s) < 45 ? view.screenPos(i) : null }))
-    .filter((c) => c.sp && c.sp.dist <= 45)
+    .map((r, i) => ({ r, i, sp: !r.isPlayer && r.state === 'riding' && Math.abs(r.s - p.s) < range(r) ? view.screenPos(i) : null }))
+    .filter((c) => c.sp && c.sp.dist <= range(c.r))
     .sort((a, b) => a.sp!.dist - b.sp!.dist);
   const shown: { x: number; y: number }[] = [];
   const visible = new Set<number>();
@@ -178,7 +184,7 @@ function updateHud(dt: number) {
     pl.el.classList.remove('hidden');
     pl.el.style.left = `${c.sp!.x}px`;
     pl.el.style.top = `${c.sp!.y}px`;
-    pl.el.style.opacity = String(Math.min(1, (45 - c.sp!.dist) / 15));
+    pl.el.style.opacity = String(Math.min(1, (range(c.r) - c.sp!.dist) / 15));
     pl.bar.style.width = `${Math.max(0, c.r.stamina)}%`;
     pl.tag.textContent = c.r.weapon !== 'none' ? c.r.weapon.toUpperCase() : '';
   }
@@ -186,7 +192,8 @@ function updateHud(dt: number) {
 
   // Countdown
   const cd = sim.countdown;
-  if (cd > 0) {
+  if (link?.held) hud.countdown.textContent = '';
+  else if (cd > 0) {
     const n = Math.ceil(cd);
     if (n !== lastCount) {
       hud.countdown.textContent = String(n);
@@ -251,7 +258,10 @@ function handleEvent(e: SimEvent) {
       }
       break;
     case 'cop':
-      if (e.phase === 'chase') toast('POLICE: OUTRUN THEM', '#4d8bff');
+      if (e.rider !== p.id) {
+        const name = sim.riders[e.rider]!.name.toUpperCase();
+        if (e.phase !== 'lost') toast(e.phase === 'chase' ? `POLICE ARE AFTER ${name}` : `${name} GOT BUSTED`, '#4d8bff');
+      } else if (e.phase === 'chase') toast('POLICE: OUTRUN THEM', '#4d8bff');
       else if (e.phase === 'lost') toast('YOU LOST THE POLICE');
       else {
         lastFine = Math.min(cash, Math.max(300, Math.round(cash * 0.1)));
@@ -287,32 +297,34 @@ function setMode(m: Mode) {
   (document.activeElement as HTMLElement | null)?.blur();
   $('loading').classList.toggle('gone', m !== 'loading');
   show('start', m === 'menu');
+  show('lobby', m === 'lobby');
   show('shop', m === 'shop');
   show('settings', m === 'settings');
   show('pause', m === 'paused');
   show('finish', m === 'finished');
   show('hud', m === 'racing' || m === 'paused' || m === 'finishing');
   show('touch', input.isTouch && m === 'racing');
-  if (view) view.cameraMode = m === 'menu' || m === 'shop' || (m === 'settings' && settingsFrom === 'menu') ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
+  if (m === 'paused') showPause();
+  if (view) view.cameraMode = m === 'menu' || m === 'lobby' || m === 'shop' || (m === 'settings' && settingsFrom === 'menu') ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
   if (m !== 'racing' && m !== 'finishing') audio.engine(0, 0, false, false);
   const riding = m === 'racing' || m === 'finishing';
-  audio.setMusic(TRACKS[trackIdx]!.id, riding || m === 'paused' || (m === 'settings' && settingsFrom === 'paused'), riding ? 0.7 : m === 'menu' || m === 'shop' ? 1 : 0.5);
+  audio.setMusic(TRACKS[trackIdx]!.id, riding || m === 'paused' || (m === 'settings' && settingsFrom === 'paused'), riding ? 0.7 : m === 'menu' || m === 'lobby' || m === 'shop' ? 1 : 0.5);
   if (m !== 'racing') audio.siren(0);
   if (m !== 'racing' && m !== 'finishing') document.body.classList.remove('cop-chase');
 }
 
 function showResults() {
   const p = sim.player;
-  const list = $('results');
-  list.innerHTML = '';
+  link?.rank();
+  const busted = sim.busted && sim.quarry === p;
   const wrecked = p.state === 'wrecked';
   $('finish-kicker').textContent = wrecked ? 'RACE OVER' : p.place <= 3 ? 'QUALIFIED' : 'RACE COMPLETE';
-  $('finish-title').textContent = sim.busted ? 'BUSTED' : wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
+  $('finish-title').textContent = busted ? 'BUSTED' : wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
   const prize = wrecked || !p.place ? 0 : Math.round((PRIZES[p.place - 1] ?? 0) * (PAY[TRACKS[trackIdx]!.id] ?? 1) * DIFFICULTY[difficulty].prize);
   cash += prize;
   save('racex-cash', String(cash));
   showCash();
-  $('finish-sub').textContent = sim.busted
+  $('finish-sub').textContent = busted
     ? `The police caught you. Fined ${money(lastFine)}.`
     : wrecked
     ? 'Your bike is too damaged to go on. No prize money.'
@@ -322,6 +334,16 @@ function showResults() {
   $('prize-won').textContent = prize ? `+${money(prize)}` : '$0';
   $('prize-won').classList.toggle('none', !prize);
   $('prize-bank').textContent = money(cash);
+  for (const id of ['again-btn', 'shop-btn2', 'garage-btn']) show(id, !link);
+  show('room-btn', !!link);
+  listResults();
+  setMode('finished');
+}
+
+/** The finishing order. Online it fills in as the others arrive. */
+function listResults() {
+  const list = $('results');
+  list.innerHTML = '';
   sim.standings().forEach((r, i) => {
     const li = document.createElement('li');
     if (r.isPlayer) li.className = 'me';
@@ -342,7 +364,6 @@ function showResults() {
     li.append(pos, sw, name, t);
     list.appendChild(li);
   });
-  setMode('finished');
 }
 
 function money(n: number) {
@@ -371,7 +392,12 @@ async function enterFullscreenLandscape() {
 
 function newRace() {
   seed += 1;
-  sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty);
+  setRace(new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty));
+}
+
+/** Put a fresh race on screen. */
+function setRace(next: RaceSim) {
+  sim = next;
   lastFine = 0;
   view.reset(sim);
   buildHud();
@@ -383,9 +409,8 @@ function newRace() {
   input.recalibrateTilt();
 }
 
-let started = false;
-async function startGame() {
-  if (mode !== 'menu') return;
+/** Sound, tilt and full screen: browsers only allow these from a tap or key press. */
+async function readyControls() {
   audio.start();
   const pads = $<HTMLInputElement>('opt-pads').checked;
   if (input.isTouch) {
@@ -393,8 +418,20 @@ async function startGame() {
     applySteerMode(pads || input.steerMode === 'pads');
   }
   void enterFullscreenLandscape();
+}
+
+let started = false;
+async function startGame() {
+  if (mode !== 'menu') return;
+  await readyControls();
+  if (mode !== 'menu') return;
   if (started || sim.player.bike.kind !== bikeChoice) newRace();
   started = true;
+  settleTilt();
+  setMode('racing');
+}
+
+function settleTilt() {
   setTimeout(() => input.recalibrateTilt(), 400);
   // Some browsers and embedded pages never deliver motion data: fall back to pads.
   if (input.isTouch && input.steerMode === 'tilt') {
@@ -405,7 +442,6 @@ async function startGame() {
       }
     }, 1500);
   }
-  setMode('racing');
 }
 
 function applySteerMode(pads: boolean) {
@@ -496,13 +532,16 @@ function showTrack() {
   $('trk-info').textContent = `${(track.finishLine / 1000).toFixed(1)} km · ${info.blurb}`;
 }
 function chooseTrack(step: number) {
-  trackIdx = (trackIdx + step + TRACKS.length) % TRACKS.length;
-  track = trackFor(trackIdx);
+  showTrackAt((trackIdx + step + TRACKS.length) % TRACKS.length);
   save('racex-track', TRACKS[trackIdx]!.id);
+}
+function showTrackAt(i: number) {
+  trackIdx = i;
+  track = trackFor(i);
   audio.setMusic(TRACKS[trackIdx]!.id, false);
   showTrack();
   // Every track was built while the game loaded, so this is instant.
-  if (mode === 'menu' && view) newRace();
+  if ((mode === 'menu' || mode === 'lobby') && view) newRace();
 }
 function showDifficulty() {
   document.querySelectorAll<HTMLButtonElement>('#diff button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.diff === difficulty)));
@@ -581,7 +620,7 @@ function chooseBike(kind: BikeKind) {
   markChoice();
   save('racex-bike', kind);
   // Swap the bike shown behind the menu straight away.
-  if (mode === 'menu' && view) newRace();
+  if ((mode === 'menu' || mode === 'lobby') && view) newRace();
 }
 markChoice();
 
@@ -609,7 +648,7 @@ $('garage-btn').addEventListener('click', () => {
   setMode('menu');
 });
 $('resume-btn').addEventListener('click', () => setMode('racing'));
-$('restart-btn').addEventListener('click', raceAgain);
+$('restart-btn').addEventListener('click', () => (link ? backToRoom() : raceAgain()));
 $('pause-btn').addEventListener('click', () => setMode('paused'));
 $('opt-pads2').addEventListener('change', async (e) => {
   const pads = (e.target as HTMLInputElement).checked;
@@ -676,6 +715,7 @@ $('settings-btn').addEventListener('click', openSettings);
 $('settings-btn2').addEventListener('click', openSettings);
 $('settings-done').addEventListener('click', () => setMode(settingsFrom));
 $('quit-btn').addEventListener('click', () => {
+  leaveRoom();
   newRace();
   setMode('menu');
 });
@@ -692,8 +732,12 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Escape') setMode(settingsFrom);
     return;
   }
+  if (mode === 'lobby') {
+    if (e.code === 'Escape' && !room) setMode('menu');
+    return;
+  }
   // Enter or Space on these buttons opens their screen, not a race.
-  if ((e.target as HTMLElement).closest?.('#shop-btn, #settings-btn')) return;
+  if ((e.target as HTMLElement).closest?.('#shop-btn, #settings-btn, #friends-btn')) return;
   if (mode === 'shop' && (e.code === 'Escape' || e.code === 'Enter')) {
     closeShop();
     return;
@@ -711,7 +755,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     chooseTrack(e.code === 'ArrowUp' || e.code === 'KeyW' ? -1 : 1);
   }
-  if (e.code === 'Enter' && mode === 'finished') raceAgain();
+  if (e.code === 'Enter' && mode === 'finished') link ? backToRoom() : raceAgain();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -723,6 +767,259 @@ matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
   if (e.matches && input.isTouch && mode === 'racing') setMode('paused');
 });
 
+// ---------- Racing friends online ----------
+const ROOM_PARAM = 'room';
+const nameField = $<HTMLInputElement>('net-name');
+const codeField = $<HTMLInputElement>('net-code');
+nameField.value = load('racex-name') ?? '';
+let resultsT = 0;
+let roomSince = 0;
+let roomTimer = 0;
+
+function openLobby(code = '') {
+  if (code) codeField.value = code;
+  $('net-error').textContent = '';
+  renderRoom();
+  setMode('lobby');
+}
+
+const inviteLink = (code: string) => {
+  const url = new URL(location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set(ROOM_PARAM, code);
+  return url.toString();
+};
+
+/** Keeps the code in the address bar, so a reload finds the room again. */
+function setAddress(code: string | null) {
+  try {
+    const url = new URL(location.href);
+    if (code) url.searchParams.set(ROOM_PARAM, code);
+    else url.searchParams.delete(ROOM_PARAM);
+    history.replaceState(null, '', url);
+  } catch {
+    // Embedded pages may not allow it.
+  }
+}
+
+async function enterRoom(code: string, asHost: boolean) {
+  if (room) return;
+  const name = cleanName(nameField.value);
+  nameField.value = name;
+  save('racex-name', name);
+  await readyControls();
+  if (room || mode !== 'lobby') return;
+  try {
+    room = new Room(code, name, bikeChoice, asHost);
+  } catch (err) {
+    console.error(err);
+    $('net-error').textContent = "This browser can't connect to other players.";
+    return;
+  }
+  try {
+    if (asHost) sessionStorage.setItem('racex-host', code);
+  } catch {
+    // Only matters if the page is reloaded.
+  }
+  if (asHost) room.choose(TRACKS[trackIdx]!.id, difficulty);
+  room.onChange = renderRoom;
+  room.onStart = startOnline;
+  roomSince = performance.now();
+  roomTimer = window.setInterval(renderRoom, 1000);
+  setAddress(code);
+  renderRoom();
+}
+
+function leaveRoom() {
+  if (!room) return;
+  link?.close();
+  link = null;
+  room.leave();
+  room = null;
+  clearInterval(roomTimer);
+  setAddress(null);
+  try {
+    sessionStorage.removeItem('racex-host');
+  } catch {
+    // Nothing was kept.
+  }
+  difficulty = (DIFF_ORDER as string[]).includes(load('racex-diff') ?? '') ? (load('racex-diff') as Difficulty) : 'normal';
+  showDifficulty();
+  renderRoom();
+}
+
+function backToRoom() {
+  link?.close();
+  link = null;
+  room?.update({ racing: false });
+  newRace();
+  renderRoom();
+  setMode('lobby');
+}
+
+function roomStatus(r: Room) {
+  if (r.isHost) {
+    if (r.members.length > 1) {
+      const out = r.members.filter((m) => m.racing).map((m) => m.name);
+      return out.length ? `Still racing: ${out.join(', ')}.` : 'Everyone here rides when you press start.';
+    }
+    if (performance.now() - roomSince > 10000 && !r.online) return "Can't reach the service that connects players. Check your internet connection.";
+    return r.mismatch ? 'A friend has an older version of the game. Ask them to reload the page.' : 'Send the link to your friends. Computer rivals fill the empty places.';
+  }
+  if (r.full) return 'This room already has six riders.';
+  if (r.joined) return 'Waiting for the host to start the race.';
+  if (r.mismatch) return 'You and the host have different versions of the game. Both reload the page.';
+  if (performance.now() - roomSince < 12000) return 'Looking for the room.';
+  if (!r.online) return "Can't reach the service that connects players. Check your internet connection.";
+  return 'Still looking. Check the code, and that your friend has the room open. Some mobile and office networks block this: try Wi-Fi or another network.';
+}
+
+function renderRoom() {
+  show('lobby-join', !room);
+  show('lobby-room', !!room);
+  if (!room) return;
+  const r = room;
+  const host = r.isHost;
+  $('lobby-room').classList.toggle('guest', !host);
+  $('room-code').textContent = r.code;
+  $('room-status').textContent = roomStatus(r);
+  const list = $('room-list');
+  list.innerHTML = '';
+  r.members.forEach((m, i) => {
+    const li = document.createElement('li');
+    if (m.id === r.me) li.className = 'me';
+    const pos = document.createElement('span');
+    pos.className = 'p';
+    pos.textContent = String(i + 1);
+    const sw = document.createElement('span');
+    sw.className = 'sw';
+    sw.style.background = hex(seatColor(i));
+    const name = document.createElement('span');
+    name.textContent = m.name;
+    const bk = document.createElement('small');
+    bk.textContent = ` ${BIKES[m.bike].label}`;
+    name.appendChild(bk);
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = m.racing ? 'racing' : m.id === r.hostId ? 'host' : '';
+    li.append(pos, sw, name, t);
+    list.appendChild(li);
+  });
+  show('room-start', host);
+  const waiting = r.members.some((m) => m.racing);
+  $('room-start').textContent = waiting ? 'START WITHOUT WAITING' : 'START RACE';
+  // Follow the host's choice of race. Their pick is not saved as yours.
+  if (mode === 'lobby') {
+    const i = TRACKS.findIndex((t) => t.id === r.track);
+    if (i >= 0 && i !== trackIdx && (host || r.joined)) showTrackAt(i);
+  }
+  $('room-trk').textContent = TRACKS.find((t) => t.id === r.track)?.name ?? '';
+  document.querySelectorAll<HTMLButtonElement>('#room-diff button').forEach((b) => {
+    b.setAttribute('aria-checked', String(b.dataset.diff === r.difficulty));
+    b.disabled = !host;
+  });
+  document.querySelectorAll<HTMLButtonElement>('#room-bike button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.bike === bikeChoice)));
+}
+
+function startOnline(race: RaceStart) {
+  if (!room || !view || mode === 'loading') return;
+  const seats = (Array.isArray(race?.seats) ? race.seats : []).slice(0, 6);
+  const me = seats.findIndex((s) => s.id === room!.me);
+  const i = TRACKS.findIndex((t) => t.id === race.track);
+  if (me < 0 || i < 0 || !Number.isFinite(race.seed) || !(race.difficulty in DIFFICULTY)) return;
+  link?.close();
+  trackIdx = i;
+  track = trackFor(i);
+  showTrack();
+  difficulty = race.difficulty;
+  // Shop parts stay home, so friends race on equal machines.
+  const players = seats.map((s) => ({ name: cleanName(s.name), bike: s.bike in BIKES ? s.bike : ('super' as BikeKind) }));
+  setRace(new RaceSim(track, race.seed, bikeChoice, NO_UPGRADES, difficulty, { players, me }));
+  link = new RaceLink(room, sim, seats.map((s) => s.id), me, race.seed, (r) => toast(`${r.name.toUpperCase()} LEFT THE RACE`));
+  room.update({ racing: true });
+  started = true;
+  settleTilt();
+  setMode('racing');
+  if (seats.length > 1) toast('WAITING FOR RIDERS');
+}
+
+/** Online the race can't stop for one person, so the menu says so. */
+function showPause() {
+  $('pause-title').textContent = link ? 'RACE MENU' : 'PAUSED';
+  show('pause-note', !!link);
+  $('restart-btn').textContent = link ? 'BACK TO ROOM' : 'RESTART RACE';
+  $('quit-btn').textContent = link ? 'LEAVE ROOM' : 'QUIT TO MENU';
+}
+
+for (const kind of BIKE_ORDER) {
+  const b = document.createElement('button');
+  b.setAttribute('role', 'radio');
+  b.dataset.bike = kind;
+  b.textContent = BIKES[kind].label.toUpperCase();
+  b.addEventListener('click', () => {
+    chooseBike(kind);
+    room?.update({ bike: kind });
+  });
+  $('room-bike').appendChild(b);
+}
+document.querySelectorAll<HTMLButtonElement>('#room-diff button').forEach((b) => b.addEventListener('click', () => room?.isHost && room.choose(room.track, b.dataset.diff as Difficulty)));
+const stepRoomTrack = (step: number) => {
+  if (!room?.isHost) return;
+  const i = TRACKS.findIndex((t) => t.id === room!.track);
+  room.choose(TRACKS[(i + step + TRACKS.length) % TRACKS.length]!.id, room.difficulty);
+};
+$('room-prev').addEventListener('click', () => stepRoomTrack(-1));
+$('room-next').addEventListener('click', () => stepRoomTrack(1));
+$('friends-btn').addEventListener('click', () => openLobby());
+$('net-back').addEventListener('click', () => {
+  setAddress(null);
+  setMode('menu');
+});
+$('net-create').addEventListener('click', () => void enterRoom(makeCode(), true));
+const joinTyped = () => {
+  const code = cleanCode(codeField.value);
+  codeField.value = code;
+  $('net-error').textContent = validCode(code) ? '' : 'A room code has five letters or numbers.';
+  if (!validCode(code)) return;
+  let mine = false;
+  try {
+    // You opened this room and reloaded the page: open it again.
+    mine = sessionStorage.getItem('racex-host') === code;
+  } catch {
+    // Join as a guest.
+  }
+  void enterRoom(code, mine);
+};
+$('net-join').addEventListener('click', joinTyped);
+codeField.addEventListener('keydown', (e) => e.code === 'Enter' && joinTyped());
+$('room-start').addEventListener('click', () => {
+  // The seed also names the race, so it must not repeat.
+  if (room?.isHost) room.start(1 + Math.floor(Math.random() * 0x7fffffff));
+});
+$('room-leave').addEventListener('click', () => {
+  leaveRoom();
+  newRace();
+  setMode('menu');
+});
+$('room-btn').addEventListener('click', backToRoom);
+$('room-invite').addEventListener('click', async () => {
+  if (!room) return;
+  const url = inviteLink(room.code);
+  try {
+    if (input.isTouch && navigator.share) await navigator.share({ title: 'RaceX', text: `Race me in RaceX. Room ${room.code}`, url });
+    else {
+      await navigator.clipboard.writeText(url);
+      $('room-invite').textContent = 'LINK COPIED';
+      setTimeout(() => ($('room-invite').textContent = 'INVITE'), 1800);
+    }
+  } catch (err) {
+    // Closing the share sheet is not a failure.
+    if ((err as Error).name !== 'AbortError') prompt('Copy this link and send it to your friends:', url);
+  }
+});
+addEventListener('pagehide', () => room?.leave());
+
 // ---------- Loop ----------
 const IDLE = { steer: 0, throttle: 0, brake: 0, nitro: false, punch: false, kick: false };
 let startHeld = false;
@@ -733,7 +1030,7 @@ function pollStartButton() {
     if (mode === 'racing') setMode('paused');
     else if (mode === 'paused') setMode('racing');
     else if (mode === 'menu') void startGame();
-    else if (mode === 'finished') raceAgain();
+    else if (mode === 'finished') link ? backToRoom() : raceAgain();
   }
   startHeld = down;
 }
@@ -745,19 +1042,24 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
 
-  if (mode === 'racing' || mode === 'finishing') {
+  // Online the race goes on behind the pause menu: friends are still riding.
+  const behind = !!link && (mode === 'paused' || (mode === 'settings' && settingsFrom === 'paused'));
+  if (mode === 'racing' || mode === 'finishing' || behind) {
     acc += dt;
     const controls = mode === 'racing' ? input.read() : { ...IDLE };
     view.playerSteer = controls.steer;
+    if (link?.held) acc = 0;
     while (acc >= STEP) {
       view.snapshot();
       sim.step(STEP, controls);
       controls.punch = controls.kick = false;
       acc -= STEP;
     }
+    link?.shareEvents();
+    link?.update(dt);
     for (const e of sim.events.splice(0)) handleEvent(e);
     const p = sim.player;
-    audio.engine(p.speed, sim.time > 0 && mode === 'racing' ? controls.throttle : 0.2, p.nitroOn, p.state !== 'wrecked');
+    if (!behind) audio.engine(p.speed, sim.time > 0 && mode === 'racing' ? controls.throttle : 0.2, p.nitroOn, p.state !== 'wrecked');
     updateHud(dt);
     if (mode === 'finishing') {
       finishDelay -= dt;
@@ -771,10 +1073,17 @@ function frame(now: number) {
       sim.step(STEP, { ...IDLE, brake: 0.5 });
       acc -= STEP;
     }
+    link?.shareEvents();
+    link?.update(dt);
     sim.events.length = 0;
+    if (link && (resultsT += dt) > 0.5) {
+      resultsT = 0;
+      link.rank();
+      listResults();
+    }
   }
   // The loading screen covers the picture, and drawing would stall on unfinished shaders.
-  if (mode !== 'loading') view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' ? Math.min(1, acc / STEP) : 1);
+  if (mode !== 'loading') view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' || behind ? Math.min(1, acc / STEP) : 1);
 }
 
 const TIPS = [
@@ -908,7 +1217,9 @@ async function boot() {
     view.render(0);
     progress(1);
     await loading.done();
-    setMode('menu');
+    const invited = cleanCode(new URLSearchParams(location.search).get(ROOM_PARAM) ?? '');
+    if (validCode(invited)) openLobby(invited);
+    else setMode('menu');
     last = performance.now();
     requestAnimationFrame(frame);
   } catch (err) {
@@ -929,5 +1240,11 @@ void boot();
   },
   get view() {
     return view;
+  },
+  get room() {
+    return room;
+  },
+  get link() {
+    return link;
   },
 };

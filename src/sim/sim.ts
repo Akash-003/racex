@@ -4,8 +4,9 @@ import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
 
 import type { CarKind } from './types';
+export const CAR_KINDS: CarKind[] = ['hatch', 'sedan', 'suv', 'pickup', 'van', 'truck', 'bus'];
 /** length, width, cruise speed range (m/s) */
-const CAR_DIMS: Record<CarKind, [number, number, number, number]> = {
+export const CAR_DIMS: Record<CarKind, [number, number, number, number]> = {
   hatch: [4.0, 1.75, 22, 30],
   sedan: [4.75, 1.82, 23, 31],
   suv: [4.75, 1.92, 22, 29],
@@ -104,6 +105,15 @@ const RIVALS: { name: string; color: number; skill: number; aggression: number; 
   { name: 'Ozzy', color: 0x2f7d4a, skill: 0.88, aggression: 0.6, weapon: 'none', bike: 'super' },
 ];
 
+/** An online race: the people in it, in seat order. Computer rivals fill the other places. */
+export interface OnlineSetup {
+  players: { name: string; bike: BikeKind }[];
+  me: number;
+}
+
+/** The colour of each place in an online race; rivals keep theirs. */
+export const seatColor = (seat: number) => RIVALS[seat - 1]?.color ?? 0xf5f5f5;
+
 export class RaceSim {
   readonly riders: Rider[] = [];
   readonly traffic: TrafficCar[] = [];
@@ -116,7 +126,12 @@ export class RaceSim {
   copPhase: 'waiting' | 'chasing' | 'gone' = 'waiting';
   copAt = 0; // track distance where the chase starts
   copTimer = 0;
+  /** The police caught the rider they were after. */
   busted = false;
+  /** Who the police are after. */
+  quarry: Rider;
+  /** Whether this screen runs the traffic, the rivals and the police. Always so offline; online one player's does. */
+  authority = true;
 
   constructor(
     readonly track: Track,
@@ -124,6 +139,7 @@ export class RaceSim {
     playerBike: BikeKind = 'super',
     upgrades: Upgrades = NO_UPGRADES,
     readonly difficulty: Difficulty = 'normal',
+    online?: OnlineSetup,
   ) {
     const diff = DIFFICULTY[difficulty];
     // Rivals buy parts too, but lag behind you, so upgrades pay off and races stay close.
@@ -139,18 +155,25 @@ export class RaceSim {
       { s: 20, x: 1.8 },
       { s: 20, x: 4.8 },
     ];
-    const playerSlot = 3;
+    const playerSlot = online ? online.me : 3;
+    const people = online?.players.length ?? 1;
     let rival = 0;
-    grid.forEach((g, i) => {
+    grid.forEach((offlineSpot, i) => {
       const isPlayer = i === playerSlot;
-      const r = isPlayer
-        ? { name: 'You', color: 0xf5f5f5, skill: 1, aggression: 0, weapon: 'none' as Weapon, bike: playerBike }
-        : RIVALS[rival++]!;
+      const person = online ? online.players[i] : isPlayer ? { name: 'You', bike: playerBike } : undefined;
+      // Online, the first person is white and each of the others takes a rival's place and colour.
+      const stock = online ? RIVALS[i - 1] : isPlayer ? undefined : RIVALS[rival++];
+      const r = person
+        ? { ...person, color: online ? seatColor(i) : 0xf5f5f5, skill: 1, aggression: 0, weapon: 'none' as Weapon }
+        : stock!;
+      // Online, people share the back of the grid, in an order that changes from race to race.
+      const g = !online ? offlineSpot : grid[grid.length - 1 - (person ? (i + seed) % people : i)]!;
       this.riders.push({
         id: i,
         name: r.name,
         color: r.color,
         isPlayer,
+        human: !!person,
         s: g.s,
         x: g.x,
         vx: 0,
@@ -166,6 +189,7 @@ export class RaceSim {
         nitroLock: false,
         state: 'riding',
         crashTimer: 0,
+        crashCause: 'traffic',
         crash: { x: 0, s: 0, vx: 0, vs: 0, spin: 0, t: 0 },
         invulnerable: 0,
         weapon: r.weapon,
@@ -173,14 +197,15 @@ export class RaceSim {
         attackCooldown: 0,
         finishTime: 0,
         place: 0,
-        skill: isPlayer ? 1 : r.skill + diff.pace,
-        aggression: isPlayer ? 0 : Math.min(1, r.aggression * diff.temper),
+        skill: person ? 1 : r.skill + diff.pace,
+        aggression: person ? 0 : Math.min(1, r.aggression * diff.temper),
         grudge: 0,
         targetX: g.x,
       });
     });
     // The police bike waits off the course until the chase begins.
     const playerRider = this.riders[playerSlot]!;
+    this.quarry = playerRider;
     const copBike = BIKES.super;
     this.riders.push({
       ...structuredClone(playerRider),
@@ -188,6 +213,7 @@ export class RaceSim {
       name: 'Police',
       color: 0x2350c8,
       isPlayer: false,
+      human: false,
       isCop: true,
       s: -2000,
       x: 3.5,
@@ -206,37 +232,54 @@ export class RaceSim {
     return this.riders.find((r) => r.isCop)!;
   }
 
+  /** Whether this screen decides what happens to a rider. */
+  owns(r: Rider) {
+    return r.isPlayer || (this.authority && (!r.human || !!r.gone));
+  }
+
+  /** People still in the race; just you once nobody is. */
+  racers(): Rider[] {
+    const on = this.riders.filter((r) => r.human && !r.gone && r.state !== 'finished' && r.state !== 'wrecked');
+    return on.length ? on : [this.player];
+  }
+
   private updateCop(dt: number) {
     const cop = this.cop;
-    const p = this.player;
     if (this.copPhase === 'waiting') {
-      if (p.state !== 'riding' || p.s < this.copAt || p.s > this.track.finishLine - 600) return;
+      // The first person to reach the spot gets chased.
+      const p = this.racers().find((r) => r.state === 'riding' && r.s >= this.copAt && r.s <= this.track.finishLine - 600);
+      if (!p) return;
+      this.quarry = p;
       // Sirens behind you: the cop rolls in from behind at your speed plus a bit.
       this.copPhase = 'chasing';
       this.copTimer = DIFFICULTY[this.difficulty].copChase;
       Object.assign(cop, { s: p.s - 140, x: p.x > 0 ? 1.75 : -1.75, vx: 0, speed: p.speed + 6, state: 'riding', stamina: 100, damage: 0, invulnerable: 2, attack: null });
-      this.events.push({ type: 'cop', phase: 'chase' });
+      this.events.push({ type: 'cop', phase: 'chase', rider: p.id });
       return;
     }
     if (this.copPhase !== 'chasing') return;
+    const p = this.quarry;
+    cop.bike.top = Math.max(BIKES.super.top, p.bike.top) * DIFFICULTY[this.difficulty].copSpeed;
     this.copTimer -= dt;
     const gap = p.s - cop.s;
     // You came off with the cop close behind: busted.
     if (p.state === 'crashed' && Math.abs(gap) < DIFFICULTY[this.difficulty].bustRange && cop.state === 'riding') {
       this.busted = true;
       this.copPhase = 'gone';
-      p.state = 'wrecked';
-      p.speed = 0;
+      if (this.owns(p)) {
+        p.state = 'wrecked';
+        p.speed = 0;
+      }
       // The officer pulls up beside your fallen bike.
       Object.assign(cop, { s: p.s + 6, x: Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, p.x + (p.x > 3 ? -2.2 : 2.2))), speed: 0, vx: 0, attack: null });
-      this.events.push({ type: 'cop', phase: 'busted' });
+      this.events.push({ type: 'cop', phase: 'busted', rider: p.id });
       return;
     }
-    if (this.copTimer <= 0 || gap > 450 || cop.state === 'wrecked' || p.state === 'finished' || cop.s > this.track.finishLine - 80) {
+    if (this.copTimer <= 0 || gap > 450 || cop.state === 'wrecked' || p.state === 'finished' || p.gone || cop.s > this.track.finishLine - 80) {
       this.copPhase = 'gone';
       cop.s = -2000;
       cop.speed = 0;
-      if (p.state === 'riding') this.events.push({ type: 'cop', phase: 'lost' });
+      if (p.state === 'riding') this.events.push({ type: 'cop', phase: 'lost', rider: p.id });
     }
   }
 
@@ -340,30 +383,67 @@ export class RaceSim {
     const racing = this.time >= 0;
     const player = this.player;
 
+    // Offline both of these are you.
+    const people = this.racers();
+    const last = Math.min(...people.map((r) => r.s));
+    const first = Math.max(...people.map((r) => r.s));
     for (const car of this.traffic) {
-      if (car.s > -5000) this.driveCar(car, dt);
+      if (car.s > -5000 && this.authority) this.driveCar(car, dt);
       car.s += car.speed * dt;
-      const rel = car.s - player.s;
-      // Recycle cars that fall well behind or drift too far ahead of the player.
-      if (car.s < -5000) continue; // parked off the track
-      if (rel < -120 || rel > 1600 || car.s > this.track.finishLine + 200) {
-        const at = player.s + this.rng.range(500, 1500);
+      // Recycle cars that fall well behind everyone or drift too far ahead.
+      if (car.s < -5000 || !this.authority) continue; // parked off the track, or someone else's to manage
+      if (car.s - last < -120 || car.s - first > 1600 || car.s > this.track.finishLine + 200) {
+        const at = first + this.rng.range(500, 1500);
         // No fresh traffic in the finish straight: park the car out of play instead.
         if (at > this.track.finishLine - 150) { car.s = -10000; car.speed = 0; continue; }
         Object.assign(car, this.spawnCar(at));
       }
     }
 
-    if (racing) this.updateCop(dt);
+    if (racing && this.authority) this.updateCop(dt);
     for (const r of this.riders) {
       if (!racing) break;
       if (r.isCop && this.copPhase !== 'chasing' && !this.busted) continue;
+      if (!this.owns(r)) {
+        this.followNet(r, dt);
+        continue;
+      }
       const c = r.isPlayer ? playerControls : aiControls(this, r);
       this.stepRider(r, r.state === 'riding' ? c : NO_CONTROLS, dt);
     }
 
     if (racing) this.resolveRiderBumps();
     if (player.state === 'finished' || player.state === 'wrecked') this.over = true;
+  }
+
+  /**
+   * A rider someone else simulates: keep them moving the way they last said, and ease out the
+   * difference when the next word comes, so they neither freeze nor jump between updates.
+   */
+  private followNet(r: Rider, dt: number) {
+    const n = r.net;
+    if (!n) return;
+    n.age += dt;
+    r.invulnerable = Math.max(0, r.invulnerable - dt);
+    if (r.attack && (r.attack.t += dt) > 0.35) r.attack = null;
+    if (r.state === 'crashed') this.tumble(r, dt);
+    if (r.state === 'crashed') n.speed *= Math.exp(-2.2 * dt);
+    else if (r.state === 'finished') n.speed = Math.max(0, n.speed - 18 * dt);
+    // Gone quiet: roll to a stop, and leave them be.
+    else if (n.age > 0.8) n.speed = Math.max(0, n.speed - 20 * dt);
+    if (n.age > 1.5) r.invulnerable = 1;
+    const edge = ROAD_HALF_WIDTH + SHOULDER;
+    n.s = Math.min(this.track.length - 20, n.s + n.speed * dt);
+    if (n.age < 0.35) n.x = Math.max(-edge, Math.min(edge, n.x + n.dx * dt));
+    const k = 1 - Math.exp(-10 * dt);
+    r.speed += (n.speed - r.speed) * k;
+    r.s += n.speed * dt;
+    if (Math.abs(n.s - r.s) > 25) Object.assign(r, { s: n.s, x: n.x });
+    r.s += (n.s - r.s) * k;
+    r.x += n.age < 0.35 ? n.dx * dt : 0;
+    r.x += (n.x - r.x) * k;
+    r.lean += (n.lean - r.lean) * k;
+    r.yaw += (n.yaw - r.yaw) * k;
   }
 
   private stepRider(r: Rider, c: Controls, dt: number) {
@@ -471,22 +551,30 @@ export class RaceSim {
     const side = (target ? Math.sign(target.x - r.x) || 1 : Math.sign(steer) || 1) as -1 | 1;
     r.attack = { kind, side, t: 0 };
     r.attackCooldown = kind === 'kick' ? 0.75 : 0.45;
-    this.events.push({ type: 'swing', attacker: r.id });
+    this.events.push({ type: 'swing', attacker: r.id, kind, side });
     if (!target || target.invulnerable > 0) return;
 
     const mult = r.weapon === 'club' ? 1.8 : r.weapon === 'chain' ? 1.5 : 1;
     const dmg = (kind === 'kick' ? 15 : 9) * mult;
+    const shove = kind === 'kick' ? side * 5 * r.bike.mass : 0;
+    this.events.push({ type: 'hit', attacker: r.id, target: target.id, kind, weapon: r.weapon, damage: dmg, shove });
+    // Online, the screen that runs the target takes it from here.
+    if (this.owns(target)) this.takeHit(target, r, dmg, shove);
+  }
+
+  takeHit(target: Rider, r: Rider, dmg: number, shove: number) {
+    if (target.state !== 'riding' || target.invulnerable > 0) return;
     // Armour bought in the shop softens blows as well as crashes.
     target.stamina -= dmg * (target.bike.armour / BIKES[target.bike.kind].armour);
     // A kick shoves a light bike much further than a heavy one.
-    if (kind === 'kick') target.vx += (side * 5 * r.bike.mass) / target.bike.mass;
-    if (r.isPlayer) target.grudge = Math.min(1, target.grudge + 0.25);
-    this.events.push({ type: 'hit', attacker: r.id, target: target.id, kind, weapon: r.weapon });
+    target.vx += shove / target.bike.mass;
+    if (r.human) target.grudge = Math.min(1, target.grudge + 0.25);
     if (target.stamina <= 0) {
       if (target.weapon !== 'none' && r.weapon === 'none') {
-        r.weapon = target.weapon;
+        const weapon = target.weapon;
         target.weapon = 'none';
-        this.events.push({ type: 'weapon', rider: r.id, weapon: r.weapon });
+        if (this.owns(r)) r.weapon = weapon;
+        this.events.push({ type: 'weapon', rider: r.id, weapon });
       }
       this.crashRider(target, 'knockdown', 6);
     }
@@ -496,10 +584,21 @@ export class RaceSim {
     if (r.state !== 'riding') return;
     r.state = 'crashed';
     r.crashTimer = CRASH_TIME;
+    r.crashCause = cause;
     r.damage = Math.min(100, r.damage + damage * r.bike.armour);
     r.attack = null;
     r.crash = { x: r.x, s: r.s, vx: r.vx * 0.5 + (this.rng.next() - 0.5) * 6, vs: r.speed * 0.45, spin: 6 + this.rng.next() * 6, t: 0 };
     this.events.push({ type: 'crash', rider: r.id, cause });
+  }
+
+  /** The thrown rider slides and slows. */
+  private tumble(r: Rider, dt: number) {
+    const k = r.crash;
+    k.t += dt;
+    k.vs *= Math.exp(-2.5 * dt);
+    k.vx *= Math.exp(-2.5 * dt);
+    k.s += k.vs * dt;
+    k.x += k.vx * dt;
   }
 
   private stepCrashed(r: Rider, dt: number) {
@@ -507,12 +606,7 @@ export class RaceSim {
     r.speed *= Math.exp(-2.2 * dt);
     r.s += r.speed * dt;
     r.lean += (1.4 * Math.sign(r.lean || 1) - r.lean) * Math.min(1, dt * 6);
-    const k = r.crash;
-    k.t += dt;
-    k.vs *= Math.exp(-2.5 * dt);
-    k.vx *= Math.exp(-2.5 * dt);
-    k.s += k.vs * dt;
-    k.x += k.vx * dt;
+    this.tumble(r, dt);
     r.crashTimer -= dt;
     if (r.crashTimer > 0) return;
 
@@ -539,14 +633,15 @@ export class RaceSim {
         const a = rs[i]!;
         const b = rs[j]!;
         if (a.state !== 'riding' || b.state !== 'riding') continue;
+        if ((a.net?.age ?? 0) > 1.5 || (b.net?.age ?? 0) > 1.5) continue; // lost touch with them
         if ((a.isCop || b.isCop) && this.copPhase !== 'chasing') continue;
         if (Math.abs(a.s - b.s) < 2 && Math.abs(a.x - b.x) < 0.9) {
           // The lighter machine gets moved more.
           const push = 0.9 - Math.abs(a.x - b.x);
           const share = b.bike.mass / (a.bike.mass + b.bike.mass);
           const dir = Math.sign(a.x - b.x) || 1;
-          a.x += dir * push * share;
-          b.x -= dir * push * (1 - share);
+          if (this.owns(a)) a.x += dir * push * share;
+          if (this.owns(b)) b.x -= dir * push * (1 - share);
         }
       }
     }

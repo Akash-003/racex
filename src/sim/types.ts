@@ -40,7 +40,14 @@ export interface Rider {
   id: number;
   name: string;
   color: number;
+  /** The person at this screen. */
   isPlayer: boolean;
+  /** Any person, here or online. */
+  human: boolean;
+  /** Online: this person left the race, so the computer rides for them. */
+  gone?: boolean;
+  /** Online: the last word from whoever simulates this rider, carried forward until the next. */
+  net?: { s: number; x: number; speed: number; dx: number; lean: number; yaw: number; age: number };
   /** The police rider: not in the race, chases the player for part of it. */
   isCop?: boolean;
   s: number;
@@ -62,6 +69,7 @@ export interface Rider {
   nitroLock: boolean;
   state: RiderState;
   crashTimer: number;
+  crashCause: 'traffic' | 'edge' | 'knockdown';
   crash: { x: number; s: number; vx: number; vs: number; spin: number; t: number };
   invulnerable: number;
   weapon: Weapon;
@@ -94,13 +102,15 @@ export interface TrafficCar {
   laneT: number; // seconds until it may think about changing lane again
 }
 
-export type SimEvent =
-  | { type: 'hit'; attacker: number; target: number; kind: 'punch' | 'kick'; weapon: Weapon }
-  | { type: 'swing'; attacker: number }
+/** `remote` marks an event that happened on another player's screen. */
+export type SimEvent = { remote?: boolean } & (
+  | { type: 'hit'; attacker: number; target: number; kind: 'punch' | 'kick'; weapon: Weapon; damage: number; shove: number }
+  | { type: 'swing'; attacker: number; kind: 'punch' | 'kick'; side: -1 | 1 }
   | { type: 'crash'; rider: number; cause: 'traffic' | 'edge' | 'knockdown' }
   | { type: 'weapon'; rider: number; weapon: Weapon }
   | { type: 'finish'; rider: number; place: number }
   | { type: 'wrecked'; rider: number }
-  | { type: 'cop'; phase: 'chase' | 'lost' | 'busted' };
+  | { type: 'cop'; phase: 'chase' | 'lost' | 'busted'; rider: number }
+);
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
