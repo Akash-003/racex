@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { ROAD_HALF_WIDTH, SHOULDER, type Track } from '../sim/track';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PLANTER, POST, ROAD_HALF_WIDTH, SHOULDER, type Track } from '../sim/track';
 import type { Rng } from '../sim/sim';
-import { RoadIndex, type Spot, type Surroundings } from '../maps/surroundings';
+import { outward, RoadIndex, type Spot, type Surroundings } from '../maps/surroundings';
 import type { Assets } from './assets';
 import { type Land, streetLamps } from './lands';
 import { impostor, pbrMaterial, Planting, strip } from './world';
@@ -262,6 +263,13 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
   }
   const real = nameSheet(names);
   const realSigns = new Batches(new THREE.MeshStandardMaterial({ map: real.map, vertexColors: true, roughness: 0.55, emissive: 0xffffff, emissiveMap: real.map, emissiveIntensity: 0.12 }));
+  // Real fronts are photos, which already have the daylight in them.
+  const photos = (map.photos?.pages ?? []).map((page) => {
+    const tex = new THREE.CanvasTexture(page);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = opts.mobile ? 4 : 8;
+    return new Batches(new THREE.MeshBasicMaterial({ map: tex, vertexColors: true }));
+  });
   const tanks: THREE.Matrix4[] = [];
   const white = new THREE.Color(1, 1, 1);
   const shade = new THREE.Color();
@@ -275,14 +283,12 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
     const shift = push[side][Math.floor(s / BIN)]! * Math.max(0, 1 - Math.max(0, d - clear) / 90);
     const mx = -h.hz * side * shift;
     const mz = h.hx * side * shift;
-    let ring = b.ring.map((p) => ({ x: p.x + mx, z: p.z + mz }));
+    const ring = outward(b.ring).map((p) => ({ x: p.x + mx, z: p.z + mz }));
     let sum = 0;
     ring.forEach((p, i) => {
       const q = ring[(i + 1) % ring.length]!;
       sum += p.x * q.z - q.x * p.z;
     });
-    // Walls face outwards when the corners run this way round.
-    if (sum > 0) ring = ring.reverse();
     const size = Math.abs(sum) / 2;
     let cx = 0;
     let cz = 0;
@@ -298,16 +304,18 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
     const front = d < clear + 18;
     // Most heights are missing from the map: guess floors from the size of the plot.
     const guess = (size < 45 ? 1 : size < 120 ? 2 : size < 300 ? 2.6 : size < 900 ? 3.4 : 3) + luck * (size < 45 ? 1 : 2.4) + (front && size > 100 ? 1 : 0);
+    const photo = map.photos?.fronts.get(b);
     const floors = b.known ? Math.max(1, Math.round(b.height / FLOOR)) : Math.floor(guess);
     const y = land.height(s, side * Math.max(E + 1, d - track.edge(s) + E)) + track.samples[s]!.py;
     const base = y - 4; // foundations, where the ground falls away
-    const top = y + (b.known ? Math.max(3, b.height) : floors * FLOOR + 0.4);
+    const top = y + (photo?.height ? photo.height : b.known ? Math.max(3, b.height) : floors * FLOOR + 0.4);
     shade.set(b.colour && /^#[0-9a-f]{3,6}$/i.test(b.colour) ? b.colour : paints[Math.floor(luck2 * paints.length)]!);
     shade.multiplyScalar(0.72 + luck * 0.2);
+    if (photo?.paint) shade.set(photo.paint);
     const big = size > 700 || floors > 6;
     const style: FacadeStyle = big && luck2 < 0.6 ? 'offices' : luck2 < 0.5 ? 'balconies' : 'flats';
     const trade = front ? map.shops.filter((p) => Math.hypot(p.x + mx - cx, p.z + mz - cz) < 45) : [];
-    const parapet = top + 0.9;
+    const parapet = photo?.height ? top : top + 0.9;
     const mine = [...(named.get(b) ?? [])];
     // The names hang on the longest wall that faces the road.
     let sign = -1;
@@ -330,6 +338,24 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
       const facing = (n[0] * h.hz - n[2] * h.hx) * side;
       const street = front && facing > 0.55;
       let from = base;
+      const pictured = photo?.walls.get(i);
+      if (pictured) {
+        styles.plain.at(s).quad([[p.x, base, p.z], [q.x, base, q.z], [q.x, y, q.z], [p.x, y, p.z]], n, [0, 0, 0.02, 0.02], shade);
+        let t = 0;
+        const at = (k: number, yy: number) => [p.x + (q.x - p.x) * k, yy, p.z + (q.z - p.z) * k] as const;
+        const drawn = (a: number, c: number, low: number) => {
+          if (c - a > 0.001 && parapet - low > 0.05) styles[style].at(s).quad([at(a, low), at(c, low), at(c, parapet), at(a, parapet)], n, [0, (low - y) / FLOOR / FLOORS, Math.max(1, Math.round(((c - a) * len) / 3)) / BAYS, (parapet - y) / FLOOR / FLOORS], shade);
+        };
+        for (const piece of [...pictured].sort((a, c) => a.t0 - c.t0)) {
+          drawn(t, piece.t0, y);
+          const high = Math.min(parapet, y + piece.height);
+          photos[piece.page]!.at(s).quad([at(piece.t0, y), at(piece.t1, y), at(piece.t1, high), at(piece.t0, high)], n, [piece.uv[0], piece.uv[1], piece.uv[2], piece.uv[1] + ((piece.uv[3] - piece.uv[1]) * (high - y)) / piece.height], white);
+          drawn(piece.t0, piece.t1, high);
+          t = piece.t1;
+        }
+        drawn(t, 1, y);
+        return;
+      }
       if (street && d < clear + 14 && len > 3 && (mine.length || trade.length > 1 || luck < 0.3) && top - y > 3) {
         const bays = Math.max(1, Math.round(len / 4));
         const u = Math.floor(luck2 * SHOP_BAYS + i);
@@ -385,6 +411,7 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
   roofs.build(group, false);
   signs.build(group, false);
   realSigns.build(group, false);
+  for (const page of photos) page.build(group, false);
   if (tanks.length) {
     // Water tanks on the roofs
     const geo = new THREE.CylinderGeometry(0.75, 0.8, 1.7, 14).translate(0, 1.7, 0);
@@ -749,9 +776,58 @@ function beside(p: Spot, line: Spot[], reach: number) {
 // ---------- Railway viaducts and flyovers ----------
 
 /** Elevated railways beside and above the road, and roads that cross over it. */
+/** A clipped hedge with a rough surface. */
+function hedge(w: number, h: number, d: number) {
+  const geo = new THREE.BoxGeometry(w, h, d, 4, 3, 34);
+  const p = geo.attributes.position!;
+  const tint: number[] = [];
+  const c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+    const wave = Math.sin(x * 9.1 + z * 5.3) * Math.sin(y * 7.7 + z * 3.1);
+    p.setXYZ(i, x * (1 + wave * 0.1), y + (y > 0 ? wave * 0.13 : 0), z);
+    c.setHSL(0.27 + wave * 0.02, 0.42, 0.2 + wave * 0.05 + (y / h) * 0.1);
+    tint.push(c.r, c.g, c.b);
+  }
+  // Leaves the same size on every side
+  const n = geo.attributes.normal!;
+  for (let i = 0; i < p.count; i++) geo.attributes.uv!.setXY(i, (Math.abs(n.getX(i)) > 0.5 || Math.abs(n.getY(i)) > 0.5 ? p.getZ(i) : p.getX(i)) * 1.2, (Math.abs(n.getY(i)) > 0.5 ? p.getX(i) : p.getY(i)) * 1.2);
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+/** Small leaves, light on dark. */
+function leaves() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#4a4f42';
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 900; i++) {
+    const at = (k: number) => ((Math.sin(i * k) * 43758.5453) % 1 + 1) % 1;
+    const light = 70 + at(3.7) * 185;
+    g.fillStyle = `rgb(${light} ${light} ${light * 0.8})`;
+    g.beginPath();
+    g.ellipse(at(12.9) * 128, at(78.2) * 128, 4, 2, at(5.1) * 3.14, 0, 6.3);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+/** Two steel rails on posts down both sides of the strip. */
+function rails(w: number, d: number) {
+  const bars: THREE.BufferGeometry[] = [];
+  for (const x of [-w / 2, w / 2]) {
+    for (const y of [0.85, 1.2]) bars.push(new THREE.BoxGeometry(0.05, 0.05, d).translate(x, y, 0));
+    for (let z = -d / 2; z <= d / 2 + 0.01; z += d / 5) bars.push(new THREE.BoxGeometry(0.06, 0.85, 0.06).translate(x, 0.8, z));
+  }
+  return mergeGeometries(bars);
+}
 function raiseBridges(group: THREE.Group, land: Land, near: RoadIndex, map: Surroundings, opts: Opts) {
   const { track } = land;
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xaaa69d, roughness: 0.9, emissive: 0x6b675f, emissiveIntensity: 0.32 });
+  const concrete = new THREE.MeshStandardMaterial({ color: 0xaaa69d, roughness: 0.9, emissive: 0x8b877e, emissiveIntensity: 0.42 });
   const pillars: THREE.Matrix4[] = [];
   const beams: { x: number; z: number; y: number; yaw: number; w: number }[] = [];
   interface Pt { x: number; y: number; z: number; s: number; off: number }
@@ -797,6 +873,8 @@ function raiseBridges(group: THREE.Group, land: Land, near: RoadIndex, map: Surr
       if (i % 5 !== 2) return;
       // A pillar on the road would stop the race, so there the deck rests on a beam between two.
       const foot = (x: number, z: number) => pillars.push(new THREE.Matrix4().makeScale(1, y[i]! - thick - (p.y - 20), 1).setPosition(x, p.y - 20, z));
+      const own = track.posts.some((s) => Math.abs(s - p.s) < 45);
+      if (own && Math.abs(p.off) < track.edge(p.s) + 2.6) return;
       if (Math.abs(p.off) < track.edge(p.s) + 2.6) {
         const h = track.samples[p.s]!;
         const out = track.edge(p.s) + 1.3;
@@ -848,6 +926,30 @@ function raiseBridges(group: THREE.Group, land: Land, near: RoadIndex, map: Surr
     sweep(pts, r.width / 2 + 0.4, 1.2);
   }
 
+  if (track.posts.length) {
+    // Pillars down the middle, whitewashed at the foot, with a kerb around them and a cap under the deck
+    const parts = [
+      // The strip it stands in: a kerb, a hedge and a rail, as on the real roads
+      [new THREE.BoxGeometry(POST * 2, 0.4, PLANTER * 2).translate(0, 0.2, 0), new THREE.MeshStandardMaterial({ color: 0x9a968c, roughness: 0.95 })],
+      [hedge(POST * 1.6, 0.75, PLANTER * 2 - 0.4).translate(0, 0.7, 0), new THREE.MeshStandardMaterial({ vertexColors: true, map: leaves(), roughness: 1 })],
+      [rails(POST * 2 - 0.08, PLANTER * 2 - 0.1), new THREE.MeshStandardMaterial({ color: 0x74787a, roughness: 0.6, metalness: 0.3 })],
+      [new THREE.CylinderGeometry(POST, POST, 9.4, 12).translate(0, 4.7, 0), concrete],
+      [new THREE.CylinderGeometry(POST + 0.02, POST + 0.02, 2.1, 12).translate(0, 1.05, 0), new THREE.MeshStandardMaterial({ color: 0xf0eee6, roughness: 0.9 })],
+      [new THREE.CylinderGeometry(2.9, POST, 1.5, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 0.5).translate(0, 8.6, 0), concrete],
+    ] as const;
+    const p = { x: 0, y: 0, z: 0 };
+    for (const [geo, mat] of parts) {
+      const im = new THREE.InstancedMesh(geo, mat, track.posts.length);
+      im.name = 'metro pillars';
+      track.posts.forEach((s, i) => {
+        track.worldAt(s, 0, p);
+        im.setMatrixAt(i, new THREE.Matrix4().makeRotationY(track.headingAt(s)).setPosition(p.x, p.y, p.z));
+      });
+      im.computeBoundingSphere();
+      im.castShadow = opts.shadows;
+      group.add(im);
+    }
+  }
   if (pillars.length) {
     const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.85, 0.85, 1, 14).translate(0, 0.5, 0), concrete, pillars.length);
     pillars.forEach((m, i) => im.setMatrixAt(i, m));

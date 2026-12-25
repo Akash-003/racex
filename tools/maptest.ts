@@ -23,7 +23,7 @@ for (const { name, stops } of ROUTES.filter((r) => !process.argv[2] || r.name.to
     await planner.plan(at);
     const again = Date.now() - t;
     const { road, heights, climb } = await finishPlan(plan);
-    const def = readCustom({ id: 'x', name, place: '', look: 'street', origin: plan.origin, stops, road, heights, widths: plan.widths, streets: plan.streets, made: 0 });
+    const def = readCustom({ id: 'x', name, place: '', look: 'street', origin: plan.origin, stops, road, heights, widths: plan.widths, posts: plan.posts, streets: plan.streets, made: 0 });
     if (!def) throw new Error('refused by readCustom');
     const track = customTrack(def);
     const tight = 1 / Math.max(...track.samples.map((s) => Math.abs(s.curve)));

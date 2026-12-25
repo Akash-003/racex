@@ -428,6 +428,7 @@ async function build() {
       road: r.road,
       heights: r.heights,
       widths: p.widths,
+      posts: p.posts,
       streets: p.streets.map(([s, n]) => [s, n.slice(0, 40)]),
       corners: p.corners,
       made: editing?.made ?? Date.now(),

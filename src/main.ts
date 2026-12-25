@@ -6,6 +6,7 @@ import { BIKES, DIFFICULTY, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_
 import { TRACKS, type Track, type TrackInfo, type TrackTheme } from './sim/track';
 import { type CustomTrack, customTrack, readCustom } from './sim/custom';
 import { facts } from './create/rating';
+import { type PhotoFronts, photoFronts, photosOn } from './maps/photos';
 import { surroundingsOf } from './maps/surroundings';
 import { setSurroundings } from './render/street';
 import { RaceLink } from './net/race';
@@ -601,6 +602,31 @@ function showTrackAt(i: number) {
 /** The made track whose scenery is in memory. One at a time: phones have little to spare. */
 let raised: { id: string; track: Track } | null = null;
 let raising: { course: Course; done: Promise<boolean> } | null = null;
+/** Photos of the real building fronts, or null to draw them all: a slow or missing photo service must not stop a race. */
+async function streetPhotos(course: Course, next: Track, map: Awaited<ReturnType<typeof surroundingsOf>>): Promise<PhotoFronts | null> {
+  if (!photosOn()) return null;
+  let over = false;
+  const say = (share: number) => {
+    const text = `Street photos ${Math.round(share * 100)}%`;
+    if (over || courses[trackIdx] !== course) return;
+    $('trk-info').textContent = text;
+    $('building-step').textContent = text;
+  };
+  say(0);
+  try {
+    return await Promise.race([
+      photoFronts(course.custom!, next, map, { small: mobile, say }),
+      new Promise<never>((_, no) => setTimeout(() => no(new Error('The street photos took too long')), 45000)),
+    ]);
+  } catch (err) {
+    console.error(err);
+    toast('NO STREET PHOTOS: FRONTS ARE DRAWN');
+    return null;
+  } finally {
+    over = true;
+    $('building-step').textContent = '';
+  }
+}
 /** Build a made track and put it on screen, if it is still the chosen one by then. */
 function raise(course: Course) {
   if (raising?.course === course) return raising.done;
@@ -608,7 +634,10 @@ function raise(course: Course) {
     const next = course.build();
     if (course.custom!.look === 'street') {
       try {
-        setSurroundings(next, await Promise.race([surroundingsOf(course.custom!, next), new Promise<never>((_, no) => setTimeout(() => no(new Error('The map took too long')), 15000))]));
+        const map = await Promise.race([surroundingsOf(course.custom!, next), new Promise<never>((_, no) => setTimeout(() => no(new Error('The map took too long')), 15000))]);
+        if (courses[trackIdx] !== course) return false;
+        map.photos = await streetPhotos(course, next, map);
+        setSurroundings(next, map);
       } catch (err) {
         console.error(err);
         toast('NO MAP: BUILDINGS LEFT OUT');
@@ -695,7 +724,7 @@ async function finishTrack(made: CustomTrack) {
   }
   const f = facts(made);
   $('flight-name').textContent = made.name;
-  $('flight-info').textContent = [made.place, `${(f.metres / 1000).toFixed(1)} km`, `${made.corners} bends`, `${Math.round(f.climb)} m climb`, f.hard, '© OpenStreetMap contributors'].filter(Boolean).join(' · ');
+  $('flight-info').textContent = [made.place, `${(f.metres / 1000).toFixed(1)} km`, `${made.corners} bends`, `${Math.round(f.climb)} m climb`, f.hard, '© OpenStreetMap contributors', made.look === 'street' && photosOn() ? 'Street photos: Mapillary contributors, CC BY-SA 4.0' : ''].filter(Boolean).join(' · ');
   setMode('flight');
   view.fly();
   if (!kept) toast("STORAGE IS FULL: THIS TRACK WON'T BE KEPT");

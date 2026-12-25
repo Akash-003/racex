@@ -145,6 +145,32 @@ export function widthsAlong(line: Pt[], tiles: MapTile[], frame: Frame, beside: 
   return out;
 }
 
+/** Where the pillars of a raised railway stand, when it runs along the middle of a broad road. */
+export function postsAlong(line: Pt[], tiles: MapTile[], frame: Frame, widths: number[]): number[] {
+  const GAP = 28;
+  const rails = tiles.flatMap((t) => t.rails.filter((r) => r.level > 0).map((r) => r.line.map((p) => ({ x: frame.x(p.x), z: frame.z(p.y) }))));
+  const out: number[] = [];
+  // None by the start, where riders line up.
+  for (let s = 90; s < line.length - 20; s += GAP) {
+    if (widths[Math.floor(s / WIDTH_GAP)]! < 650) continue;
+    const p = line[s]!;
+    const [hx, hz] = heading(line, s);
+    // Each direction has its own track: the pillars stand between the two.
+    const sides: number[] = [];
+    for (const r of rails)
+      for (let i = 0; i + 1 < r.length; i++) {
+        const [a, b] = [r[i]!, r[i + 1]!];
+        const den = (b.x - a.x) * hx + (b.z - a.z) * hz;
+        const t = ((p.x - a.x) * hx + (p.z - a.z) * hz) / den;
+        if (!(t >= 0 && t <= 1) || Math.abs(den) < 0.8 * Math.hypot(b.x - a.x, b.z - a.z)) continue;
+        const x = (a.x + (b.x - a.x) * t - p.x) * -hz + (a.z + (b.z - a.z) * t - p.z) * hx;
+        if (Math.abs(x) < 9) sides.push(x);
+      }
+    if (sides.length && Math.abs((Math.min(...sides) + Math.max(...sides)) / 2) < 3.5) out.push(s);
+  }
+  return out;
+}
+
 /** How far the nearest building stands from the middle of the road, on each side of every row. */
 function measureRoom(line: Pt[], tiles: MapTile[], frame: Frame, room: Record<-1 | 1, number[]>, step: number) {
   const REACH = 26;

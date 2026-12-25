@@ -12,4 +12,5 @@ export const ROUTES: { name: string; stops: [number, number][] }[] = [
   { name: 'Champs Elysees Paris', stops: [[2.295, 48.8738], [2.321, 48.8656], [2.3335, 48.861], [2.352, 48.8565]] },
   { name: 'Lonavala Ghat', stops: [[73.4095, 18.7525], [73.3835, 18.7605], [73.3655, 18.7705]] },
   { name: 'Tail of the Dragon', stops: [[-83.9196, 35.4669], [-83.93086, 35.478875]] },
+  { name: 'CMH Road Indiranagar', stops: [[77.6275, 12.9795], [77.6345, 12.9785], [77.6405, 12.9786], [77.6475, 12.9785]] },
 ];

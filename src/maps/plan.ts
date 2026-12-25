@@ -4,7 +4,7 @@ import { Frame, type GridPoint, gridScale, type LngLat, toGrid } from './geo';
 import { RoadNet, type Leg, type Stop } from './roads';
 import { loadTile, type MapTile, tilesIn } from './tiles';
 import { heightsAt } from './heights';
-import { Beside, centred, widthsAlong } from './width';
+import { Beside, centred, postsAlong, widthsAlong } from './width';
 
 // From the points a player taps to a road the game can race: follow real roads between the points,
 // round the corners to what a bike can take at speed, and check the result.
@@ -37,6 +37,8 @@ export interface Plan {
   streets: [number, string][];
   /** Half the width of the real street, as a track stores it. */
   widths: number[];
+  /** Pillars of a metro line along the middle of the road. */
+  posts: number[];
   tiles: MapTile[];
   frame: Frame;
 }
@@ -138,7 +140,8 @@ export class RoutePlanner {
     if (length > MAX_LENGTH) problems.push({ kind: 'long', text: `Too long. Take off ${Math.ceil((length - MAX_LENGTH) / 100) * 100} m.` });
     const meet = back ? null : meets(line);
     if (meet) problems.push({ kind: 'crosses', text: 'The ride crosses or runs beside itself. Keep each part on its own street.', at: at(meet) });
-    return { origin, line, length, corners: corners(line), problems, streets: streets(line, tiles, frame), widths: widthsAlong(line, tiles, frame, beside), tiles, frame };
+    const widths = widthsAlong(line, tiles, frame, beside);
+    return { origin, line, length, corners: corners(line), problems, streets: streets(line, tiles, frame), widths, posts: postsAlong(line, tiles, frame, widths), tiles, frame };
   }
 }
 

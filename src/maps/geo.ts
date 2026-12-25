@@ -40,6 +40,10 @@ export class Frame {
   z(gy: number) {
     return (this.o.y - gy) * this.scale;
   }
+  at(p: LngLat) {
+    const g = toGrid(p);
+    return { x: this.x(g.x), z: this.z(g.y) };
+  }
   toGrid(x: number, z: number): GridPoint {
     return { x: this.o.x - x / this.scale, y: this.o.y - z / this.scale };
   }

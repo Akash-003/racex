@@ -1,4 +1,4 @@
-import { ROAD_HALF_WIDTH, TWO_LANES } from './track';
+import { PLANTER, POST, ROAD_HALF_WIDTH, TWO_LANES } from './track';
 import type { RaceSim } from './sim';
 import type { Controls, Rider } from './types';
 
@@ -31,12 +31,19 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
     }
     return clear;
   };
+  // Pillars down the middle divide the road: be on the right side before they start, and stay on one side.
+  const divided = sim.track.posts.some((s) => s > r.s - PLANTER - 1 && s < r.s + 90);
+  const among = divided && sim.track.posts.some((s) => Math.abs(s - r.s) < 24);
+  const keep = among ? Math.sign(r.x || 1) : 1;
+  const beside = (x: number) => (divided ? keep * Math.max(POST + 1, x * keep) : x);
+  r.targetX = beside(r.targetX);
   const current = clearance(r.targetX);
   if (current < LOOKAHEAD * 0.9) {
     let best = r.targetX;
     let bestScore = current;
     for (const lane of CANDIDATE_X) {
       const x = lane * scale;
+      if (divided && x * keep < POST + 0.9) continue;
       const score = clearance(x) - Math.abs(x - r.x) * 1.5 + (x > 0 ? 4 : 0);
       if (score > bestScore + 3) {
         best = x;
@@ -60,6 +67,7 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   if (hunting) {
     const side = r.x < player.x ? -1 : 1;
     aimX = Math.max(1 - half, Math.min(half - 1, player.x + side * 1.3));
+    aimX = beside(aimX);
   }
 
   // 3. Steer to the line, leaning into bends to cancel the outward drift.

@@ -1,6 +1,7 @@
 import type { Track } from '../sim/track';
 import type { CustomTrack } from '../sim/custom';
 import { Frame, gridScale } from './geo';
+import type { PhotoFronts } from './photos';
 import { area, loadTile, type MapTile, type RoadClass, type TileArea, tilesIn } from './tiles';
 
 // What stands along a real road: buildings, side streets, parks, water, railway lines and shops,
@@ -10,13 +11,26 @@ export interface Spot {
   x: number;
   z: number;
 }
+export interface Building {
+  ring: Spot[];
+  height: number;
+  known: boolean;
+  colour?: string;
+}
+/** The corners in the order that makes every wall face outwards. */
+export function outward<T extends Spot>(ring: T[]): T[] {
+  const sum = ring.reduce((n, p, i) => n + p.x * ring[(i + 1) % ring.length]!.z - ring[(i + 1) % ring.length]!.x * p.z, 0);
+  return sum > 0 ? [...ring].reverse() : ring;
+}
 export interface Surroundings {
-  buildings: { ring: Spot[]; height: number; known: boolean; colour?: string }[];
+  buildings: Building[];
   roads: { line: Spot[]; width: number; level: number; cls: RoadClass }[];
   rails: { line: Spot[]; level: number }[];
   areas: { kind: TileArea['kind']; rings: Spot[][] }[];
   shops: { kind: string; name: string; x: number; z: number }[];
   streets: [number, string][];
+  /** Real pictures of the buildings, where there are any. */
+  photos?: PhotoFronts | null;
   /** Whether this is South Asia, where buildings, signs and streets have their own look. */
   southAsia: boolean;
 }

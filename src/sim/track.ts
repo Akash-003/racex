@@ -11,6 +11,11 @@ export const STREET_SHOULDER = 1;
 /** A street with less asphalt than this each side of its centre has one lane each way. */
 export const TWO_LANES = 5.6;
 
+/** Half the thickness of a pillar, and of the planted strip it stands in. */
+export const POST = 0.75;
+/** Half the length of that strip. */
+export const PLANTER = 5;
+
 export interface TrackSection {
   length: number; // metres
   curve: number; // curvature at the section's peak, 1/radius (positive = right turn)
@@ -39,6 +44,8 @@ export class Track {
   real = false;
   /** Half the width of the asphalt at every metre, where it changes along the way. */
   widths: Float32Array | null = null;
+  /** Pillars standing in the middle of the road, such as a metro line's: metres along it. */
+  posts: number[] = [];
   readonly length: number;
   /** Where the race ends; the road keeps going past it so riders can slow down. */
   readonly finishLine: number;

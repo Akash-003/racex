@@ -1,4 +1,4 @@
-import { ROAD_HALF_WIDTH, Track, TWO_LANES } from './track';
+import { PLANTER, POST, ROAD_HALF_WIDTH, Track, TWO_LANES } from './track';
 import type { BikeKind, BikeSpec, Controls, Difficulty, Rider, SimEvent, TrafficCar, Weapon } from './types';
 import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
@@ -539,6 +539,17 @@ export class RaceSim {
     }
 
     r.s += r.speed * dt;
+
+    for (const post of this.track.posts) {
+      const along = r.s - post;
+      if (Math.abs(along) > PLANTER || Math.abs(r.x) > POST + 0.35) continue;
+      // Riding into the end of the strip is a crash; brushing its side only scrapes.
+      const headOn = along < -PLANTER + r.speed * dt * 2;
+      r.x = Math.sign(r.x || 1) * (POST + 0.36);
+      r.vx = 0;
+      if (headOn && r.speed > 12) this.crashRider(r, 'edge', 10);
+      else r.speed *= 1 - 0.5 * dt;
+    }
 
     // Traffic
     if (r.invulnerable <= 0) {
