@@ -11,8 +11,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="./assets/index-9PRb4Bl-.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DjK3QdWK.css">
+    <script type="module" crossorigin src="./assets/index-CtQIUxtp.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D1q16Z8K.css">
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -88,9 +88,12 @@
       <p class="spin-hint">Drag to turn the bike</p>
       <div class="title-mid">
         <div id="garage" class="garage" role="radiogroup" aria-label="Choose your bike"></div>
-        <button id="start-btn" class="press">
-          <span>RIDE</span><small class="desktop-only">ENTER</small>
-        </button>
+        <div class="go">
+          <button id="friends-btn" class="friends">RACE FRIENDS ONLINE</button>
+          <button id="start-btn" class="press">
+            <span>RIDE</span><small class="desktop-only">ENTER</small>
+          </button>
+        </div>
       </div>
       <div class="title-bottom">
         <div class="keys desktop-only">
@@ -120,9 +123,42 @@
       </div>
     </div>
 
+    <div id="lobby" class="screen side hidden">
+      <div id="lobby-join" class="panel">
+        <p class="kicker">ONLINE</p>
+        <h2>RACE FRIENDS</h2>
+        <p class="sub">Up to six riders. Open a room and send your friends the link, or type the code they gave you.</p>
+        <label class="field"><span>Your name</span><input id="net-name" type="text" maxlength="12" autocomplete="nickname" spellcheck="false" /></label>
+        <div class="field"><label for="net-code">Room code</label>
+          <div class="code-row"><input id="net-code" type="text" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" /><button id="net-join" class="btn">JOIN</button></div>
+        </div>
+        <p id="net-error" class="note" role="alert"></p>
+        <button id="net-create" class="btn primary">OPEN A NEW ROOM</button>
+        <button id="net-back" class="btn">BACK</button>
+      </div>
+      <div id="lobby-room" class="panel hidden">
+        <p class="kicker">ROOM CODE</p>
+        <div class="code-row"><h2 id="room-code" class="code"></h2><button id="room-invite" class="btn">INVITE</button></div>
+        <p id="room-status" class="sub" role="status"></p>
+        <ol id="room-list" class="riders"></ol>
+        <div class="slide"><span id="room-bike-label">Your bike</span><div id="room-bike" class="diff" role="radiogroup" aria-labelledby="room-bike-label"></div></div>
+        <div class="slide"><span>Track</span>
+          <div class="room-track"><button id="room-prev" class="trk-arrow" aria-label="Previous track">‹</button><b id="room-trk"></b><button id="room-next" class="trk-arrow" aria-label="Next track">›</button></div>
+        </div>
+        <div class="slide"><span id="room-diff-label">Rivals</span>
+          <div id="room-diff" class="diff" role="radiogroup" aria-labelledby="room-diff-label">
+            <button role="radio" data-diff="easy">EASY</button><button role="radio" data-diff="normal">NORMAL</button><button role="radio" data-diff="hard">HARD</button>
+          </div>
+        </div>
+        <button id="room-start" class="btn primary">START RACE</button>
+        <button id="room-leave" class="btn">LEAVE ROOM</button>
+      </div>
+    </div>
+
     <div id="pause" class="screen side hidden">
       <div class="panel">
-        <h2>PAUSED</h2>
+        <h2 id="pause-title">PAUSED</h2>
+        <p id="pause-note" class="sub hidden">Your friends are still riding, and so is your bike.</p>
         <button id="resume-btn" class="btn primary">RESUME</button>
         <button id="restart-btn" class="btn">RESTART RACE</button>
         <button id="settings-btn2" class="btn">SETTINGS</button>
@@ -155,7 +191,8 @@
         <h2 id="finish-title">1ST</h2>
         <p id="finish-sub" class="sub"></p>
         <div class="prize"><div><small>PRIZE</small><b id="prize-won">$0</b></div><div><small>BANK</small><b id="prize-bank">$0</b></div></div>
-        <ol id="results"></ol>
+        <ol id="results" class="riders"></ol>
+        <button id="room-btn" class="btn primary hidden">BACK TO ROOM</button>
         <button id="again-btn" class="btn primary">RACE AGAIN</button>
         <button id="shop-btn2" class="btn">BIKE SHOP</button>
         <button id="garage-btn" class="btn">CHANGE BIKE OR TRACK</button>
