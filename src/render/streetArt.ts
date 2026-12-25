@@ -215,21 +215,46 @@ const SOUTH_ASIA: Record<string, string[]> = {
   shop: ['MOBILES', 'ELECTRICALS', 'HARDWARE', 'OPTICALS', 'STATIONERY', 'FOOTWEAR', 'JEWELLERS', 'XEROX'],
 };
 
-/** A sheet of shop signs, with where to find a sign for each kind of place. Trades only, never real shop names. */
+const SIGN_PAINTS = [
+  ['#c8202c', '#ffffff'], ['#f4c21c', '#1a1a1a'], ['#0d5ea8', '#ffffff'], ['#f3f1ea', '#b01620'], ['#16713f', '#ffffff'], ['#1b1c1f', '#f5d27a'], ['#e36a18', '#ffffff'], ['#f3f1ea', '#12406e'],
+];
+/** How many real names fit on their sheet. */
+export const MOST_NAMES = 248;
+/** The names the map gives to shops along the road, in plain lettering: no logos or brand colours. */
+export function nameSheet(names: string[]) {
+  const [cols, rows] = [8, Math.max(1, Math.ceil(Math.min(names.length, MOST_NAMES) / 8))];
+  const { c, g } = canvas(2048, rows * 64);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  names.slice(0, MOST_NAMES).forEach((name, i) => {
+    const x = (i % cols) * 256;
+    const y = Math.floor(i / cols) * 64;
+    let hash = 7;
+    for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+    const [bg, ink] = SIGN_PAINTS[hash % SIGN_PAINTS.length]!;
+    g.fillStyle = bg!;
+    g.fillRect(x, y, 256, 64);
+    g.fillStyle = ink!;
+    let size = 44;
+    do g.font = `700 ${size}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`;
+    while (g.measureText(name).width > 238 && (size -= 2) > 16);
+    g.fillText(name, x + 128, y + 34, 242);
+  });
+  return { map: texture(c, false), box: (i: number) => ({ u: (i % cols) / cols, v: 1 - (Math.floor(i / cols) + 1) / rows, w: 1 / cols, h: 1 / rows }) };
+}
+
+/** A sheet of shop signs, with where to find a sign for each kind of place. Trades only. */
 export function signSheet(southAsia: boolean) {
   const words = southAsia ? { ...WORDS, ...SOUTH_ASIA } : WORDS;
   const list = Object.entries(words).flatMap(([kind, w]) => w.map((text) => ({ kind, text })));
   const cols = 4;
   const rows = Math.ceil(list.length / cols);
   const { c, g } = canvas(2048, rows * 128);
-  const paints = [
-    ['#c8202c', '#ffffff'], ['#f4c21c', '#1a1a1a'], ['#0d5ea8', '#ffffff'], ['#f3f1ea', '#b01620'], ['#16713f', '#ffffff'], ['#1b1c1f', '#f5d27a'], ['#e36a18', '#ffffff'], ['#f3f1ea', '#12406e'],
-  ];
   const at = new Map<string, number[]>();
   list.forEach(({ kind, text }, i) => {
     const x = (i % cols) * 512;
     const y = Math.floor(i / cols) * 128;
-    const [bg, ink] = paints[(i * 5) % paints.length]!;
+    const [bg, ink] = SIGN_PAINTS[(i * 5) % SIGN_PAINTS.length]!;
     g.fillStyle = bg!;
     g.fillRect(x, y, 512, 128);
     g.strokeStyle = ink!;

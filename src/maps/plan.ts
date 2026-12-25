@@ -4,6 +4,7 @@ import { Frame, type GridPoint, gridScale, type LngLat, toGrid } from './geo';
 import { RoadNet, type Leg, type Stop } from './roads';
 import { loadTile, type MapTile, tilesIn } from './tiles';
 import { heightsAt } from './heights';
+import { Beside, centred, widthsAlong } from './width';
 
 // From the points a player taps to a road the game can race: follow real roads between the points,
 // round the corners to what a bike can take at speed, and check the result.
@@ -34,6 +35,8 @@ export interface Plan {
   corners: number;
   problems: Problem[];
   streets: [number, string][];
+  /** Half the width of the real street, as a track stores it. */
+  widths: number[];
   tiles: MapTile[];
   frame: Frame;
 }
@@ -121,7 +124,8 @@ export class RoutePlanner {
       const l = Math.hypot(a.x - b.x, a.z - b.z) || 1;
       rough.push({ x: a.x + ((a.x - b.x) / l) * (run.short + 5), z: a.z + ((a.z - b.z) / l) * (run.short + 5) });
     }
-    const metres = resample(rough);
+    const beside = new Beside(tiles, frame);
+    const metres = resample(centred(resample(rough), beside));
     const back = doublesBack(metres);
     const line = rounded(metres);
     // Whole steps of the stored spacing.
@@ -134,7 +138,7 @@ export class RoutePlanner {
     if (length > MAX_LENGTH) problems.push({ kind: 'long', text: `Too long. Take off ${Math.ceil((length - MAX_LENGTH) / 100) * 100} m.` });
     const meet = back ? null : meets(line);
     if (meet) problems.push({ kind: 'crosses', text: 'The ride crosses or runs beside itself. Keep each part on its own street.', at: at(meet) });
-    return { origin, line, length, corners: corners(line), problems, streets: streets(line, tiles, frame), tiles, frame };
+    return { origin, line, length, corners: corners(line), problems, streets: streets(line, tiles, frame), widths: widthsAlong(line, tiles, frame, beside), tiles, frame };
   }
 }
 

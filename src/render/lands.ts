@@ -72,7 +72,7 @@ export class Land {
    */
   nearest(s: number, x: number) {
     const t = this.track;
-    t.worldAt(s, x, this.p);
+    t.roadside(s, x, this.p);
     const { x: wx, z: wz } = this.p;
     const own = Math.abs(x);
     const near = { s, d: own - E, side: x > 0 ? 1 : -1, lift: 0 };
@@ -97,7 +97,7 @@ export class Land {
     const q = pts[at]!;
     const h = t.sample(q.s);
     near.lift = (level / sum - t.sample(s).py) * smoothstep(40, 80, own);
-    near.d = Math.min(near.d, Math.sqrt(best) - E);
+    near.d = Math.min(near.d, Math.sqrt(best) - t.edge(q.s));
     if (Math.abs(q.s - s) > 36) {
       near.s = q.s;
       near.side = (wx - q.x) * -h.hz + (wz - q.z) * h.hx > 0 ? 1 : -1;
@@ -561,7 +561,7 @@ export function streetLamps(group: THREE.Group, track: Track, lit: boolean) {
     const s = (i >> 1) * LAMP_GAP + (right ? 0 : LAMP_GAP / 2);
     if (s >= track.length) continue;
     const x = (right ? 1 : -1) * (E - 0.6);
-    track.worldAt(s, x, p);
+    track.roadside(s, x, p);
     // The arm reaches over the road.
     q.setFromAxisAngle(up, track.headingAt(s) + (right ? 0 : Math.PI));
     mats.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q, one));

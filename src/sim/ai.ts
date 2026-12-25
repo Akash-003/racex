@@ -1,4 +1,4 @@
-import { ROAD_HALF_WIDTH } from './track';
+import { ROAD_HALF_WIDTH, TWO_LANES } from './track';
 import type { RaceSim } from './sim';
 import type { Controls, Rider } from './types';
 
@@ -11,14 +11,19 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   const cop = !!r.isCop;
   const player = cop ? sim.quarry : sim.racers().reduce((a, b) => (Math.abs(b.s - r.s) < Math.abs(a.s - r.s) ? b : a));
   const sample = sim.track.sample(r.s);
+  // Streets change width: stay inside what is coming too.
+  const half = Math.min(sim.track.half(r.s), sim.track.half(r.s + r.speed * 1.5));
+  const scale = half / ROAD_HALF_WIDTH;
+  if (sim.track.widths) r.targetX = Math.max(1 - half, Math.min(half - 1, r.targetX));
 
   // 1. Choose a line: the candidate lane with the most clear road ahead.
+  const room = half < TWO_LANES ? 0.6 : 0.9; // squeeze through on narrow streets
   const clearance = (x: number) => {
     let clear = LOOKAHEAD;
     for (const car of sim.traffic) {
       const ds = car.s - r.s;
       if (ds < -3 || ds > LOOKAHEAD) continue;
-      if (Math.abs(car.x - x) < car.width / 2 + 0.9) {
+      if (Math.abs(car.x - x) < car.width / 2 + room) {
         // Oncoming cars close the gap far faster, so treat them as nearer.
         const effective = car.speed < 0 ? ds * 0.4 : ds;
         clear = Math.min(clear, effective);
@@ -30,7 +35,8 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   if (current < LOOKAHEAD * 0.9) {
     let best = r.targetX;
     let bestScore = current;
-    for (const x of CANDIDATE_X) {
+    for (const lane of CANDIDATE_X) {
+      const x = lane * scale;
       const score = clearance(x) - Math.abs(x - r.x) * 1.5 + (x > 0 ? 4 : 0);
       if (score > bestScore + 3) {
         best = x;
@@ -38,8 +44,8 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
       }
     }
     r.targetX = best;
-  } else if (Math.abs(r.targetX) > 4 && sim.rng.next() < 0.004) {
-    r.targetX = 1.75 + (sim.rng.next() < 0.5 ? 0 : 1.75);
+  } else if (Math.abs(r.targetX) > 4 * scale && sim.rng.next() < 0.004) {
+    r.targetX = (1.75 + (sim.rng.next() < 0.5 ? 0 : 1.75)) * scale;
   }
 
   // 2. Fighters move in on the player when close; grudges make it more likely.
@@ -53,7 +59,7 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   let aimX = r.targetX;
   if (hunting) {
     const side = r.x < player.x ? -1 : 1;
-    aimX = Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, player.x + side * 1.3));
+    aimX = Math.max(1 - half, Math.min(half - 1, player.x + side * 1.3));
   }
 
   // 3. Steer to the line, leaning into bends to cancel the outward drift.
@@ -70,7 +76,8 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   const target = r.bike.top * pace;
   const throttle = r.speed < target ? 1 : 0;
   // Faster bikes need more room to stop, so brake on time-to-impact, not distance.
-  const brake = current < Math.max(18, r.speed * 0.4) && r.speed > 20 ? 0.6 : r.speed > target + 4 ? 0.3 : 0;
+  const tight = half < TWO_LANES;
+  const brake = tight && current < Math.max(25, r.speed * 0.9) && r.speed > 12 ? 1 : current < Math.max(18, r.speed * 0.4) && r.speed > 20 ? 0.6 : r.speed > target + 4 ? 0.3 : 0;
 
   // 5. Attack anyone alongside, the player most of all.
   let punch = false;

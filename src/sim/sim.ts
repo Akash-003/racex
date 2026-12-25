@@ -1,4 +1,4 @@
-import { LANES, ROAD_HALF_WIDTH, SHOULDER, Track } from './track';
+import { ROAD_HALF_WIDTH, Track, TWO_LANES } from './track';
 import type { BikeKind, BikeSpec, Controls, Difficulty, Rider, SimEvent, TrafficCar, Weapon } from './types';
 import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
@@ -175,7 +175,7 @@ export class RaceSim {
         isPlayer,
         human: !!person,
         s: g.s,
-        x: g.x,
+        x: g.x * this.scale(g.s),
         vx: 0,
         speed: 0,
         turn: 0,
@@ -200,7 +200,7 @@ export class RaceSim {
         skill: person ? 1 : r.skill + diff.pace,
         aggression: person ? 0 : Math.min(1, r.aggression * diff.temper),
         grudge: 0,
-        targetX: g.x,
+        targetX: g.x * this.scale(g.s),
       });
     });
     // The police bike waits off the course until the chase begins.
@@ -224,7 +224,10 @@ export class RaceSim {
       targetX: 3.5,
     });
     this.copAt = this.track.finishLine * (diff.copFrom + this.rng.next() * 0.25);
-    const cars = Math.round(diff.traffic * (this.track.finishLine / 7400));
+    // A lane each way leaves less room to pass, so narrow streets carry fewer cars.
+    const { widths } = this.track;
+    const tight = widths ? widths.reduce((n, w) => n + (w < TWO_LANES ? 1 : 0), 0) / widths.length : 0;
+    const cars = Math.round(diff.traffic * (this.track.finishLine / 7400) * (1 - tight * 0.6));
     for (let i = 0; i < cars; i++) this.traffic.push(this.spawnCar(220 + i * (this.track.finishLine / cars)));
   }
 
@@ -253,7 +256,7 @@ export class RaceSim {
       // Sirens behind you: the cop rolls in from behind at your speed plus a bit.
       this.copPhase = 'chasing';
       this.copTimer = DIFFICULTY[this.difficulty].copChase;
-      Object.assign(cop, { s: p.s - 140, x: p.x > 0 ? 1.75 : -1.75, vx: 0, speed: p.speed + 6, state: 'riding', stamina: 100, damage: 0, invulnerable: 2, attack: null });
+      Object.assign(cop, { s: p.s - 140, x: (p.x > 0 ? 1.75 : -1.75) * this.scale(p.s), vx: 0, speed: p.speed + 6, state: 'riding', stamina: 100, damage: 0, invulnerable: 2, attack: null });
       this.events.push({ type: 'cop', phase: 'chase', rider: p.id });
       return;
     }
@@ -271,7 +274,7 @@ export class RaceSim {
         p.speed = 0;
       }
       // The officer pulls up beside your fallen bike.
-      Object.assign(cop, { s: p.s + 6, x: Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, p.x + (p.x > 3 ? -2.2 : 2.2))), speed: 0, vx: 0, attack: null });
+      Object.assign(cop, { s: p.s + 6, x: this.onRoad(p.s, p.x + (p.x > 3 ? -2.2 : 2.2)), speed: 0, vx: 0, attack: null });
       this.events.push({ type: 'cop', phase: 'busted', rider: p.id });
       return;
     }
@@ -302,7 +305,7 @@ export class RaceSim {
   }
 
   private spawnCar(s: number): TrafficCar {
-    const lane = this.rng.pick(LANES);
+    const lane = this.rng.pick(this.track.lanes(s));
     const oncoming = lane < 0;
     const kind = this.rng.pick(CAR_MIX);
     const [length, width, lo, hi] = CAR_DIMS[kind];
@@ -324,9 +327,32 @@ export class RaceSim {
     };
   }
 
+  /** How wide the road is, next to the usual width. */
+  private scale(s: number) {
+    return this.track.half(s) / ROAD_HALF_WIDTH;
+  }
+  private onRoad(s: number, x: number) {
+    const most = this.track.half(s) - 1;
+    return Math.max(-most, Math.min(most, x));
+  }
+
   /** Traffic drives itself: keeps a gap to the car ahead, brakes, and changes lane with a signal. */
   private driveCar(car: TrafficCar, dt: number) {
     const dir = Math.sign(car.speed) || 1;
+    const { track } = this;
+    // Our side of the road, the lane by the centre line first.
+    const ours = track.lanes(car.s).filter((x) => x * dir > 0).sort((a, b) => Math.abs(a) - Math.abs(b));
+    // Two lanes become one where a street narrows: fall in line before it does.
+    const merging = !!track.widths && track.lanes(car.s + dir * 45).length < 4;
+    if (track.widths) {
+      const ahead = track.lanes(car.s + dir * 25).filter((x) => x * dir > 0);
+      const lane = ahead.reduce((a, b) => (Math.abs(b - car.targetX) < Math.abs(a - car.targetX) ? b : a));
+      if (car.signal === 0) {
+        const step = 1.3 * dt;
+        car.targetX = lane;
+        car.x += Math.max(-step, Math.min(step, lane - car.x));
+      } else car.targetX = lane;
+    }
     let gap = Infinity;
     let leadSpeed = 0;
     const blockedIn = (x: number, ahead: number, behind: number) => {
@@ -339,9 +365,9 @@ export class RaceSim {
       return false;
     };
     for (const o of this.traffic) {
-      if (o === car || o.s < -5000 || Math.sign(o.speed) !== dir || Math.abs(o.x - car.x) > 1.6) continue;
+      if (o === car || o.s < -5000 || Math.sign(o.speed) !== dir || (Math.abs(o.x - car.x) > 1.6 && !merging)) continue;
       const d = (o.s - car.s) * dir - (o.length + car.length) / 2;
-      if (d > -1 && d < gap) {
+      if ((d > -1 || (merging && (o.s - car.s) * dir > 0)) && d < gap) {
         gap = d;
         leadSpeed = Math.abs(o.speed);
       }
@@ -356,7 +382,7 @@ export class RaceSim {
     // Lane changes: overtake a slow car ahead, or now and then just move over.
     car.laneT -= dt;
     if (car.signal === 0 && car.laneT <= 0 && Math.abs(car.x - car.targetX) < 0.05) {
-      const other = (dir > 0 ? [1.75, 5.25] : [-1.75, -5.25]).find((l) => Math.abs(l - car.x) > 1);
+      const other = ours.find((l) => Math.abs(l - car.x) > 1);
       const wants = (gap < 30 && leadSpeed < car.cruise - 2) || this.rng.next() < 0.08;
       if (other !== undefined && wants && !blockedIn(other, 30, 18)) {
         car.targetX = other;
@@ -393,7 +419,9 @@ export class RaceSim {
       // Recycle cars that fall well behind everyone or drift too far ahead.
       if (car.s < -5000 || !this.authority) continue; // parked off the track, or someone else's to manage
       if (car.s - last < -120 || car.s - first > 1600 || car.s > this.track.finishLine + 200) {
-        const at = first + this.rng.range(500, 1500);
+        let at = first + this.rng.range(500, 1500);
+        // Most cars that would join on a narrow street join elsewhere.
+        for (let i = 0; i < 2 && this.track.widths && this.track.lanes(at).length < 4; i++) at = first + this.rng.range(500, 1500);
         // No fresh traffic in the finish straight: park the car out of play instead.
         if (at > this.track.finishLine - 150) { car.s = -10000; car.speed = 0; continue; }
         Object.assign(car, this.spawnCar(at));
@@ -432,7 +460,7 @@ export class RaceSim {
     // Gone quiet: roll to a stop, and leave them be.
     else if (n.age > 0.8) n.speed = Math.max(0, n.speed - 20 * dt);
     if (n.age > 1.5) r.invulnerable = 1;
-    const edge = ROAD_HALF_WIDTH + SHOULDER;
+    const edge = this.track.edge(r.s);
     n.s = Math.min(this.track.length - 20, n.s + n.speed * dt);
     if (n.age < 0.35) n.x = Math.max(-edge, Math.min(edge, n.x + n.dx * dt));
     const k = 1 - Math.exp(-10 * dt);
@@ -467,7 +495,7 @@ export class RaceSim {
     }
 
     const sample = this.track.sample(r.s);
-    const offroad = Math.abs(r.x) > ROAD_HALF_WIDTH;
+    const offroad = Math.abs(r.x) > this.track.half(r.s);
 
     // Speed
     if (!c.nitro && r.nitro > 0.15) r.nitroLock = false;
@@ -501,10 +529,12 @@ export class RaceSim {
     r.yaw = Math.atan2(r.vx - drift, Math.max(r.speed, 6));
 
     // Hard edge: rocks and rails beyond the gravel.
-    const edge = ROAD_HALF_WIDTH + SHOULDER;
+    const edge = this.track.edge(r.s);
     if (Math.abs(r.x) > edge) {
+      // Where a street narrows the kerb eases you back in, unless you steer at it.
+      const eased = edge < this.track.edge(r.s - 6) - 0.05 && Math.sign(r.x) * (r.vx - drift) < 1.5;
       r.x = Math.sign(r.x) * edge;
-      if (r.speed > 18) this.crashRider(r, 'edge', 10);
+      if (r.speed > 18 && !eased) this.crashRider(r, 'edge', 10);
       else r.vx = 0;
     }
 
@@ -616,7 +646,7 @@ export class RaceSim {
       return;
     }
     r.state = 'riding';
-    r.x = Math.max(-ROAD_HALF_WIDTH + 1, Math.min(ROAD_HALF_WIDTH - 1, r.x));
+    r.x = this.onRoad(r.s, r.x);
     r.vx = 0;
     r.lean = 0;
     r.turn = 0;

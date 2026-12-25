@@ -16,7 +16,8 @@ function tex(c: HTMLCanvasElement, srgb = true) {
   return t;
 }
 
-export function asphaltTexture(aniso: number) {
+/** The road's paint and wear. `narrow` is a street with one lane each way, drawn to the same width and squeezed. */
+export function asphaltTexture(aniso: number, narrow = false) {
   const { c, g } = canvas(512, 1024);
   // Neutral grey (#808080) is replaced in the road shader by the scanned asphalt photo;
   // darker or brighter areas here shade it, and the paint stays as drawn.
@@ -26,8 +27,8 @@ export function asphaltTexture(aniso: number) {
   const at = (x: number) => (x + ROAD_HALF_WIDTH) * W;
   // Darker wheel tracks worn into each lane
   g.fillStyle = 'rgba(0,0,0,0.14)';
-  for (const lane of [-5.25, -1.75, 1.75, 5.25]) {
-    for (const off of [-0.8, 0.8]) g.fillRect(at(lane + off) - 0.45 * W, 0, 0.9 * W, 1024);
+  for (const lane of narrow ? [-3.5, 3.5] : [-5.25, -1.75, 1.75, 5.25]) {
+    for (const off of narrow ? [-1.5, 1.5] : [-0.8, 0.8]) g.fillRect(at(lane + off) - 0.45 * W, 0, 0.9 * W, 1024);
   }
   // Patches and cracks
   for (let i = 0; i < 6; i++) {
@@ -55,12 +56,15 @@ export function asphaltTexture(aniso: number) {
       g.fillRect(at(x) - (w * W) / 2, 512, w * W, 340);
     } else g.fillRect(at(x) - (w * W) / 2, 0, w * W, 1024);
   };
-  paint(-ROAD_HALF_WIDTH + 0.25, 0.15, '#ececec', false);
-  paint(ROAD_HALF_WIDTH - 0.25, 0.15, '#ececec', false);
-  paint(-0.13, 0.1, '#f0be3a', false);
-  paint(0.13, 0.1, '#f0be3a', false);
-  paint(-3.5, 0.12, '#e6e6e6', true);
-  paint(3.5, 0.12, '#e6e6e6', true);
+  if (narrow) paint(0, 0.2, '#dcdad2', true);
+  else {
+    paint(-ROAD_HALF_WIDTH + 0.25, 0.15, '#ececec', false);
+    paint(ROAD_HALF_WIDTH - 0.25, 0.15, '#ececec', false);
+    paint(-0.13, 0.1, '#f0be3a', false);
+    paint(0.13, 0.1, '#f0be3a', false);
+    paint(-3.5, 0.12, '#e6e6e6', true);
+    paint(3.5, 0.12, '#e6e6e6', true);
+  }
   // Wear on the paint
   for (let i = 0; i < 4000; i++) {
     g.fillStyle = 'rgba(128,128,128,0.5)';

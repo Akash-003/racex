@@ -2,7 +2,7 @@ import { RoadIndex } from '../maps/surroundings';
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
-import { ROAD_HALF_WIDTH, SHOULDER, Track, type TrackTheme } from '../sim/track';
+import { ROAD_HALF_WIDTH, SHOULDER, Track, TWO_LANES, type TrackTheme } from '../sim/track';
 import { Rng } from '../sim/sim';
 import type { Assets, Impostor, PbrSet } from './assets';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -144,7 +144,7 @@ export function strip(
     const s = Math.min(track.length - 0.01, r * step);
     for (let k = 0; k < cols; k++) {
       const [x, y] = profile[k]!;
-      track.worldAt(s, x, p);
+      track.roadside(s, x, p);
       const h = typeof opts.land === 'function' ? opts.land(s, x) : opts.land ? landHeight(s, x) : y;
       const i = r * cols + k;
       pos[i * 3] = p.x;
@@ -192,7 +192,7 @@ export function strip(
         for (let i = 0; i <= n; i++) {
           const x = x0 + ((x1 - x0) * i) / n;
           if (Math.abs(x) < E + 6) continue;
-          track.worldAt(Math.min(track.length - 0.01, r * step), x, p);
+          track.roadside(Math.min(track.length - 0.01, r * step), x, p);
           if (!opts.clear.find(p.x, p.z, E + 5)) continue;
           for (let q = Math.max(0, r - every); q < Math.min(rows, r + every); q++) crossed[q * cols + k] = 1;
           break;
@@ -346,8 +346,20 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
       [-ROAD_HALF_WIDTH, 0],
       [ROAD_HALF_WIDTH, 0],
     ]),
-    roadMaterial(asphaltTexture(aniso), assets.pbr.asphalt, aniso, headlight),
+    [roadMaterial(asphaltTexture(aniso), assets.pbr.asphalt, aniso, headlight)] as THREE.Material[],
   );
+  if (track.widths) {
+    // Narrow streets have one lane each way, so their own paint.
+    road.material.push(roadMaterial(asphaltTexture(aniso, true), assets.pbr.asphalt, aniso, headlight));
+    const { index } = road.geometry;
+    for (let from = 0, r = 6; from < index!.count; r += 6) {
+      const narrow = (i: number) => track.half((i / 6) * STEP) < TWO_LANES;
+      if (r < index!.count && narrow(r) === narrow(from)) continue;
+      const to = Math.min(r, index!.count);
+      road.geometry.addGroup(from, to - from, narrow(from) ? 1 : 0);
+      from = to;
+    }
+  } else road.geometry.addGroup(0, Infinity, 0);
   road.receiveShadow = true;
   group.add(road);
   // Gravel verges with a kerb lip
@@ -533,6 +545,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     track.worldAt(s, 0, p);
     g.position.set(p.x, p.y, p.z);
     g.rotation.y = track.headingAt(s);
+    g.scale.x = track.edge(s) / E;
     g.traverse((o) => (o.castShadow = opts.shadows));
     group.add(g);
     const line = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 1.6), new THREE.MeshStandardMaterial({ map: checkerTexture(), roughness: 0.8 }));
@@ -541,6 +554,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
     line.rotation.z = -track.headingAt(s);
     line.rotation.order = 'YXZ';
     line.rotation.set(-Math.PI / 2, track.headingAt(s), 0, 'YXZ');
+    line.scale.x = track.half(s) / ROAD_HALF_WIDTH;
     line.receiveShadow = true;
     group.add(line);
   };

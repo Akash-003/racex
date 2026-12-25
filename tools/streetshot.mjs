@@ -23,7 +23,7 @@ console.log(await page.evaluate(async ([route, look, mobile]) => {
   const t0 = performance.now();
   const plan = await new RoutePlanner().plan(stops);
   const done = await finishPlan(plan);
-  const def = { id: 'x', name: 'x', place: '', look, origin: plan.origin, stops: [], road: done.road, heights: done.heights, streets: plan.streets, corners: 0, made: 0 };
+  const def = { id: 'x', name: 'x', place: '', look, origin: plan.origin, stops: [], road: done.road, heights: done.heights, widths: plan.widths, streets: plan.streets, corners: 0, made: 0 };
   const track = customTrack(def);
   const t1 = performance.now();
   const around = await surroundingsOf(def, track);
@@ -57,7 +57,7 @@ for (const item of list.split(',')) {
     if (up) delete view.updateCamera;
     return out;
   }, [s, up]);
-  writeFileSync(`/tmp/st-${route}-${i}.jpg`, Buffer.from(url.split(',')[1], 'base64'));
+  writeFileSync(`${process.env.OUT ?? "/tmp"}/st-${route}-${i}.jpg`, Buffer.from(url.split(',')[1], 'base64'));
   console.log(i++, item, calls);
 }
 await b.close();

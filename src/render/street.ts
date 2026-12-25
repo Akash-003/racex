@@ -5,10 +5,10 @@ import { RoadIndex, type Spot, type Surroundings } from '../maps/surroundings';
 import type { Assets } from './assets';
 import { type Land, streetLamps } from './lands';
 import { impostor, pbrMaterial, Planting, strip } from './world';
-import { BAYS, type FacadeStyle, facadeTexture, FLOORS, kerbTexture, nameBoard, paverTexture, railingTexture, wallTexture, SHOP_BAYS, shopTexture, signSheet } from './streetArt';
+import { BAYS, type FacadeStyle, facadeTexture, FLOORS, kerbTexture, MOST_NAMES, nameBoard, nameSheet, paverTexture, railingTexture, wallTexture, SHOP_BAYS, shopTexture, signSheet } from './streetArt';
 
 // The "Real street" look: the buildings, side streets, parks, water and railway lines the map shows
-// around the real road. The game's road is wider than most streets, so what stands too close steps back.
+// around the real road, as wide as the real street is.
 
 const E = ROAD_HALF_WIDTH + SHOULDER;
 /** Width of the footpath, metres. */
@@ -33,6 +33,16 @@ interface Opts {
 
 const PAINT_SOUTH_ASIA = [0xf0e4c8, 0xe8d3a2, 0xf2efe6, 0xdcb893, 0xe3c0b4, 0xc9d6c4, 0xc6d3dc, 0xd99f7c, 0xeadb9d, 0xd8d4cb, 0xb9887a, 0xf5f1e7];
 const PAINT_ELSEWHERE = [0xd8d0c0, 0xb98d72, 0x9d6f58, 0xc9c2b4, 0xa9a49b, 0xe0d9ca, 0x8f8780, 0xcbb79a, 0xbfae98];
+
+/** Places on the map that hang no sign on a building. */
+const UNSIGNED = ['bus', 'railway', 'parking', 'toilets', 'park', 'pitch', 'playground', 'garden', 'swimming', 'bicycle_parking', 'motorcycle_parking', 'drinking_water', 'waste_basket', 'recycling', 'monument', 'entrance', 'gate'];
+const fromRing = (p: Spot, ring: Spot[]) =>
+  Math.min(...ring.map((a, i) => {
+    const b = ring[(i + 1) % ring.length]!;
+    const l = (b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z)) / l));
+    return Math.hypot(a.x + (b.x - a.x) * t - p.x, a.z + (b.z - a.z) * t - p.z);
+  }));
 
 /** Triangles sharing one material, gathered per stretch of road so what is out of sight isn't drawn. */
 class Batch {
@@ -127,7 +137,8 @@ function junctions(map: Surroundings, near: RoadIndex, track: Track): Mouths {
       const len = Math.hypot(b.x - a.x, b.z - a.z);
       for (let d = 0; d < len; d += 3) {
         const hit = near.find(a.x + ((b.x - a.x) * d) / len, a.z + ((b.z - a.z) * d) / len, E + 3);
-        if (!hit || hit.d < E - 1) continue;
+        const edge = hit ? track.edge(hit.s) : 0;
+        if (!hit || hit.d < edge - 1 || hit.d > edge + 3) continue;
         const h = track.samples[hit.s]!;
         const sin = Math.abs(((b.x - a.x) * -h.hz + (b.z - a.z) * h.hx) / len);
         if (sin < 0.45) continue; // runs beside us
@@ -175,7 +186,8 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
   const { rng } = opts;
   const taken = new Taken();
   const reach = opts.mobile ? 95 : 190;
-  const clear = E + PATH + 0.5;
+  // Buildings stand where they really do, unless the road needs the room.
+  const clearAt = (s: number) => track.edge(s) + 0.9;
   // First see how far each stretch of street front must step back, then move whole blocks together.
   const BIN = 20;
   const bins = Math.ceil(track.length / BIN) + 1;
@@ -196,13 +208,14 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
         if (h.x < 0) left = true;
         else right = true;
         if (!hit || h.d < hit.d) hit = h;
-        if (h.d < clear + 9) {
+        if (h.d < clearAt(h.s) + 10) {
           first = Math.min(first, h.s);
           last = Math.max(last, h.s);
         }
       }
     });
     const h = hit as { s: number; x: number; d: number } | null;
+    const clear = clearAt(h?.s ?? 0);
     // Something standing across the road itself can't stay.
     if (!h || (left && right && h.d < clear) || h.s < 4 || h.s > track.length - 4) continue;
     const side = h.x < 0 ? -1 : 1;
@@ -224,6 +237,31 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
   const roofs = new Batches(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
   const sheet = signSheet(map.southAsia);
   const signs = new Batches(new THREE.MeshStandardMaterial({ map: sheet.map, vertexColors: true, roughness: 0.55, emissive: 0xffffff, emissiveMap: sheet.map, emissiveIntensity: 0.12 }));
+  // Real shop names go on the building they belong to, nearest the road first.
+  type Named = { name: string; x: number; z: number; id: number };
+  const named = new Map<Surroundings['buildings'][number], Named[]>();
+  const known = map.shops.filter((p) => p.name && UNSIGNED.every((k) => p.kind !== k)).map((p) => ({ ...p, d: near.find(p.x, p.z, 60)?.d ?? 99 })).sort((a, b) => a.d - b.d);
+  const names: string[] = [];
+  for (const p of known) {
+    if (names.length >= MOST_NAMES) break;
+    let best = 9;
+    let home: Surroundings['buildings'][number] | null = null;
+    for (const { b, s, d } of standing) {
+      if (d > clearAt(s) + 14 || Math.abs(b.ring[0]!.x - p.x) > 90 || Math.abs(b.ring[0]!.z - p.z) > 90) continue;
+      const away = within(p, [b.ring]) ? 0 : fromRing(p, b.ring);
+      if (away < best) {
+        best = away;
+        home = b;
+      }
+    }
+    if (!home) continue;
+    const at = { name: p.name, x: p.x, z: p.z, id: names.push(p.name.toUpperCase()) - 1 };
+    const list = named.get(home);
+    if (list) list.push(at);
+    else named.set(home, [at]);
+  }
+  const real = nameSheet(names);
+  const realSigns = new Batches(new THREE.MeshStandardMaterial({ map: real.map, vertexColors: true, roughness: 0.55, emissive: 0xffffff, emissiveMap: real.map, emissiveIntensity: 0.12 }));
   const tanks: THREE.Matrix4[] = [];
   const white = new THREE.Color(1, 1, 1);
   const shade = new THREE.Color();
@@ -233,6 +271,7 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
 
   for (const { b, s, side, d } of standing) {
     const h = track.samples[s]!;
+    const clear = clearAt(s);
     const shift = push[side][Math.floor(s / BIN)]! * Math.max(0, 1 - Math.max(0, d - clear) / 90);
     const mx = -h.hz * side * shift;
     const mz = h.hx * side * shift;
@@ -256,11 +295,11 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
     // The same building always gets the same height and paint, whoever builds the track.
     const luck = lucky(b.ring[0]!.x * 0.37 + b.ring[0]!.z * 0.71);
     const luck2 = lucky(b.ring[0]!.x * 1.13 - b.ring[0]!.z * 0.53);
-    const front = d < 30;
+    const front = d < clear + 18;
     // Most heights are missing from the map: guess floors from the size of the plot.
     const guess = (size < 45 ? 1 : size < 120 ? 2 : size < 300 ? 2.6 : size < 900 ? 3.4 : 3) + luck * (size < 45 ? 1 : 2.4) + (front && size > 100 ? 1 : 0);
     const floors = b.known ? Math.max(1, Math.round(b.height / FLOOR)) : Math.floor(guess);
-    const y = land.height(s, side * Math.max(E + 1, d)) + track.samples[s]!.py;
+    const y = land.height(s, side * Math.max(E + 1, d - track.edge(s) + E)) + track.samples[s]!.py;
     const base = y - 4; // foundations, where the ground falls away
     const top = y + (b.known ? Math.max(3, b.height) : floors * FLOOR + 0.4);
     shade.set(b.colour && /^#[0-9a-f]{3,6}$/i.test(b.colour) ? b.colour : paints[Math.floor(luck2 * paints.length)]!);
@@ -269,6 +308,18 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
     const style: FacadeStyle = big && luck2 < 0.6 ? 'offices' : luck2 < 0.5 ? 'balconies' : 'flats';
     const trade = front ? map.shops.filter((p) => Math.hypot(p.x + mx - cx, p.z + mz - cz) < 45) : [];
     const parapet = top + 0.9;
+    const mine = [...(named.get(b) ?? [])];
+    // The names hang on the longest wall that faces the road.
+    let sign = -1;
+    let longest = 3;
+    ring.forEach((p, i) => {
+      const q = ring[(i + 1) % ring.length]!;
+      const len = Math.hypot(q.x - p.x, q.z - p.z);
+      if (len > longest && ((-(q.z - p.z) * h.hz - (q.x - p.x) * h.hx) / len) * side > 0.55) {
+        longest = len;
+        sign = i;
+      }
+    });
     let run = Math.floor(luck * BAYS);
     ring.forEach((p, i) => {
       const q = ring[(i + 1) % ring.length]!;
@@ -279,13 +330,29 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
       const facing = (n[0] * h.hz - n[2] * h.hx) * side;
       const street = front && facing > 0.55;
       let from = base;
-      if (street && d < 26 && len > 3 && (trade.length > 1 || luck < 0.3) && top - y > 3) {
+      if (street && d < clear + 14 && len > 3 && (mine.length || trade.length > 1 || luck < 0.3) && top - y > 3) {
         const bays = Math.max(1, Math.round(len / 4));
         const u = Math.floor(luck2 * SHOP_BAYS + i);
         shops.at(s).quad([[p.x, y, p.z], [q.x, y, q.z], [q.x, y + SHOPFRONT, q.z], [p.x, y + SHOPFRONT, p.z]], n, [u / SHOP_BAYS, 0, (u + bays) / SHOP_BAYS, 1], white);
         styles.plain.at(s).quad([[p.x, base, p.z], [q.x, base, q.z], [q.x, y, q.z], [p.x, y, p.z]], n, [0, 0, 0.02, 0.02], shade);
         from = y + SHOPFRONT;
+        const used = new Set<number>();
+        if (i === sign)
+          for (const shop of mine) {
+            // Its own place along the front, or the nearest free one.
+            const t = ((shop.x + mx - p.x) * (q.x - p.x) + (shop.z + mz - p.z) * (q.z - p.z)) / len ** 2;
+            const want = Math.max(0, Math.min(bays - 1, Math.floor(t * bays)));
+            const bay = Array.from({ length: bays }, (_, n) => n).filter((n) => !used.has(n)).sort((a, c) => Math.abs(a - want) - Math.abs(c - want))[0];
+            if (bay === undefined) break;
+            used.add(bay);
+            const { u: su, v, w, h: sh } = real.box(shop.id);
+            const at = (t: number, yy: number) => [p.x + (q.x - p.x) * t + n[0] * 0.24, yy, p.z + (q.z - p.z) * t + n[2] * 0.24] as const;
+            const [t0, t1] = [(bay + 0.03) / bays, (bay + 0.97) / bays];
+            realSigns.at(s).quad([at(t0, y + 2.85), at(t1, y + 2.85), at(t1, y + 3.85), at(t0, y + 3.85)], n, [su, v, su + w, v + sh], white);
+          }
         for (let k = 0; k < bays; k++) {
+          // Where the map knows the shops, few signs are made up.
+          if (used.has(k) || (mine.length && lucky(cx + k * 2.9) < 0.75)) continue;
           const shop = trade.length ? trade[Math.floor(lucky(cx + k * 7.7 + i) * trade.length)]! : null;
           const options = shop ? sheet.of(shop.kind) : [];
           const pool = options.length ? options : sheet.of('shop');
@@ -317,6 +384,7 @@ function raiseBuildings(group: THREE.Group, land: Land, near: RoadIndex, map: Su
   shops.build(group, false);
   roofs.build(group, false);
   signs.build(group, false);
+  realSigns.build(group, false);
   if (tanks.length) {
     // Water tanks on the roofs
     const geo = new THREE.CylinderGeometry(0.75, 0.8, 1.7, 14).translate(0, 1.7, 0);
@@ -378,11 +446,11 @@ function paintGround(group: THREE.Group, land: Land, near: RoadIndex, assets: As
         const s = Math.min(to, from + r * 8);
         for (const c of cols) {
           const x = side * (E + c);
-          track.worldAt(s, x, p);
+          track.roadside(s, x, p);
           pos.push(p.x, p.y + land.height(s, x), p.z);
           // Ground that reaches another part of the road stops there: that part lays its own.
           const other = c > 6 ? near.find(p.x, p.z, E + c) : null;
-          covers.push(!!other && (other.d < E + 0.5 || other.d < E + c - 14));
+          covers.push(!!other && (other.d < track.edge(other.s) + 0.5 || other.d < track.edge(s) + c - 14));
           x0 = Math.min(x0, p.x);
           z0 = Math.min(z0, p.z);
           x1 = Math.max(x1, p.x);
@@ -513,7 +581,7 @@ function band(track: Track, ranges: [number, number][], profile: [number, number
     for (let r = 0; r <= n; r++) {
       const s = a + ((b - a) * r) / n;
       for (const [x, y, v] of profile) {
-        track.worldAt(s, x, p);
+        track.roadside(s, x, p);
         pos.push(p.x, p.y + y, p.z);
         uv.push(s / metres, v);
       }
@@ -598,7 +666,7 @@ function nameBoards(group: THREE.Group, land: Land, map: Surroundings, mouths: M
         leg.position.set(lx, 1.8, -0.02);
         g.add(leg);
       }
-      track.worldAt(s, E + 2.9, p);
+      track.roadside(s, E + 1.2, p);
       g.position.set(p.x, p.y + 0.1, p.z);
       g.rotation.y = track.headingAt(s) + Math.PI - 0.12;
       group.add(g);
@@ -624,8 +692,8 @@ function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surrou
   // Street trees in the footpath, in rows with gaps as real streets have.
   for (const side of [-1, 1])
     for (let s = 24; s < track.length - 10; s += rng.range(9, 15)) {
-      if (lucky(Math.floor(s / 130) * 1.7 + side) < 0.3 || rng.next() < 0.25 || open(mouths, side, s, 2)) continue;
-      track.worldAt(s, side * (E + rng.range(1.5, 2.2)), p);
+      if (lucky(Math.floor(s / 130) * 1.7 + side) < 0.3 || rng.next() < (taken.front(side, s) ? 0.7 : 0.25) || open(mouths, side, s, 2)) continue;
+      track.roadside(s, side * (E + rng.range(1.5, 2.2)), p);
       color.setRGB(0.8, 1.15, 0.55).multiplyScalar(rng.range(0.85, 1.25));
       const k = rng.range(1.7, 3);
       plant(trees, p.x, p.y + 0.1 - k * 0.06, p.z, k, rng.range(0.95, 1.2));
@@ -638,10 +706,10 @@ function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surrou
     const s = rng.range(10, track.length - 10);
     const side = rng.next() < 0.5 ? -1 : 1;
     const d = 3.5 + Math.pow(rng.next(), 1.5) * (opts.mobile ? 80 : 130);
-    track.worldAt(s, side * (E + d), p);
+    track.roadside(s, side * (E + d), p);
     if (taken.has(p.x, p.z)) continue;
     const hit = near.find(p.x, p.z, 200);
-    if (!hit || hit.d < E + 3) continue;
+    if (!hit || hit.d < track.edge(hit.s) + 3) continue;
     const park = woods.some((a) => p.x > a.box[0]! && p.x < a.box[2]! && p.z > a.box[1]! && p.z < a.box[3]! && within(p, a.rings));
     // Gardens and courtyards have the odd tree too.
     if (!park && rng.next() > (country ? 0.5 : 0.12)) continue;
@@ -729,10 +797,11 @@ function raiseBridges(group: THREE.Group, land: Land, near: RoadIndex, map: Surr
       if (i % 5 !== 2) return;
       // A pillar on the road would stop the race, so there the deck rests on a beam between two.
       const foot = (x: number, z: number) => pillars.push(new THREE.Matrix4().makeScale(1, y[i]! - thick - (p.y - 20), 1).setPosition(x, p.y - 20, z));
-      if (Math.abs(p.off) < E + 2.6) {
+      if (Math.abs(p.off) < track.edge(p.s) + 2.6) {
         const h = track.samples[p.s]!;
-        for (const side of [-1, 1]) foot(h.px - h.hz * side * (E + 1.3), h.pz + h.hx * side * (E + 1.3));
-        beams.push({ x: h.px, z: h.pz, y: y[i]! - thick - 0.7, yaw: Math.atan2(h.hx, h.hz), w: (E + 1.3) * 2 + 1.8 });
+        const out = track.edge(p.s) + 1.3;
+        for (const side of [-1, 1]) foot(h.px - h.hz * side * out, h.pz + h.hx * side * out);
+        beams.push({ x: h.px, z: h.pz, y: y[i]! - thick - 0.7, yaw: Math.atan2(h.hx, h.hz), w: out * 2 + 1.8 });
       } else foot(p.x, p.z);
     });
     const g = new THREE.BufferGeometry();
@@ -770,7 +839,7 @@ function raiseBridges(group: THREE.Group, land: Land, near: RoadIndex, map: Surr
   for (const r of map.roads) {
     if (r.level < 1 || r.width < 6) continue;
     const pts = walk(r.line, 6.6 * r.level).filter((p) => !Number.isNaN(p.y));
-    const over = pts.findIndex((p) => Math.abs(p.off) < E);
+    const over = pts.findIndex((p) => Math.abs(p.off) < track.edge(p.s));
     if (over < 1 || over > pts.length - 2) continue;
     // Our own road is on the map as a bridge too where it is one: only roads that cross count.
     const h = track.samples[pts[over]!.s]!;

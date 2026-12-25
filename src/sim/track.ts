@@ -6,6 +6,11 @@ export const ROAD_HALF_WIDTH = 7; // 4 lanes of 3.5 m
 export const LANES = [-5.25, -1.75, 1.75, 5.25]; // left two oncoming, right two with us
 export const SHOULDER = 3; // gravel beyond the asphalt before the hard edge
 
+/** The same on a real street, where a kerb and footpath follow. */
+export const STREET_SHOULDER = 1;
+/** A street with less asphalt than this each side of its centre has one lane each way. */
+export const TWO_LANES = 5.6;
+
 export interface TrackSection {
   length: number; // metres
   curve: number; // curvature at the section's peak, 1/radius (positive = right turn)
@@ -32,6 +37,8 @@ export class Track {
   theme: TrackTheme = 'coast';
   /** Follows real roads, which may pass close to themselves. */
   real = false;
+  /** Half the width of the asphalt at every metre, where it changes along the way. */
+  widths: Float32Array | null = null;
   readonly length: number;
   /** Where the race ends; the road keeps going past it so riders can slow down. */
   readonly finishLine: number;
@@ -85,6 +92,36 @@ export class Track {
     out.z = a.pz + (b.pz - a.pz) * f + hx * x;
     out.y = a.py + (b.py - a.py) * f;
     return out;
+  }
+
+  /** Half the width of the asphalt. */
+  half(s: number) {
+    const w = this.widths;
+    return w ? w[Math.max(0, Math.min(w.length - 1, Math.floor(s)))]! : ROAD_HALF_WIDTH;
+  }
+
+  /** How far from the centre the hard edge is. */
+  edge(s: number) {
+    return this.widths ? this.half(s) + STREET_SHOULDER : ROAD_HALF_WIDTH + SHOULDER;
+  }
+
+  /** The centres of the lanes: two each way, or one each way on a narrow street. */
+  lanes(s: number): readonly number[] {
+    if (!this.widths) return LANES;
+    const h = this.half(s);
+    return h < TWO_LANES ? [-h / 2, h / 2] : LANES.map((x) => (x * h) / ROAD_HALF_WIDTH);
+  }
+
+  /**
+   * `worldAt` for scenery, which is laid out beside a road of the usual width:
+   * the point the same distance beyond the edge of the road as it is here.
+   */
+  roadside(s: number, x: number, out: { x: number; y: number; z: number }) {
+    if (!this.widths) return this.worldAt(s, x, out);
+    const d = Math.abs(x);
+    const h = this.half(s);
+    const real = d <= ROAD_HALF_WIDTH ? (d * h) / ROAD_HALF_WIDTH : h + Math.min(d - ROAD_HALF_WIDTH, SHOULDER) * (STREET_SHOULDER / SHOULDER) + Math.max(0, d - ROAD_HALF_WIDTH - SHOULDER);
+    return this.worldAt(s, x < 0 ? -real : real, out);
   }
 
   headingAt(s: number) {

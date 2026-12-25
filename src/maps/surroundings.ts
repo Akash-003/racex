@@ -15,7 +15,7 @@ export interface Surroundings {
   roads: { line: Spot[]; width: number; level: number; cls: RoadClass }[];
   rails: { line: Spot[]; level: number }[];
   areas: { kind: TileArea['kind']; rings: Spot[][] }[];
-  shops: { kind: string; x: number; z: number }[];
+  shops: { kind: string; name: string; x: number; z: number }[];
   streets: [number, string][];
   /** Whether this is South Asia, where buildings, signs and streets have their own look. */
   southAsia: boolean;
@@ -123,7 +123,7 @@ function collect(tiles: MapTile[], frame: Frame, track: Track, def: CustomTrack)
     for (const a of t.areas) out.areas.push({ kind: a.kind, rings: a.rings.map((r) => r.map(spot)) });
     for (const p of t.places) {
       const at = spot(p.at);
-      if (near.find(at.x, at.z, 60)) out.shops.push({ kind: p.kind, ...at });
+      if (near.find(at.x, at.z, 60)) out.shops.push({ kind: p.kind, name: p.name, ...at });
     }
   }
   return out;

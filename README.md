@@ -37,7 +37,7 @@ The bike and rider models are other people's work under Creative Commons licence
 
 CREATE A TRACK on the title screen opens a map. Tap roads to draw a ride of 2 to 8 km, pick a look and build it.
 
-- `src/create/` is the map screen (MapLibre, loaded only when opened). `src/maps/` reads roads, buildings and water from OpenFreeMap tiles, heights from the AWS terrain tiles, follows the roads between points and rounds the corners to what a bike can take. `src/sim/custom.ts` is the stored form of a track and turns it into one the game can race. `src/render/street.ts` builds the Real street look.
+- `src/create/` is the map screen (MapLibre, loaded only when opened). `src/maps/` reads roads, buildings and water from OpenFreeMap tiles, heights from the AWS terrain tiles, follows the roads between points and rounds the corners to what a bike can take. `src/sim/custom.ts` is the stored form of a track and turns it into one the game can race. `src/render/street.ts` builds the Real street look. `src/maps/width.ts` works out how wide the real street is; only the Real street look uses it, and the other tracks keep the usual width.
 - Made tracks are kept in the browser (`racex-mine`), up to 40, and are not in online rooms yet.
 - Place search uses Nominatim, only when the player presses FIND. Its rules forbid searching on every key press.
 - Map data © OpenStreetMap contributors (ODbL). The credit on the map must stay.

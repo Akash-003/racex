@@ -23,7 +23,7 @@ for (const { name, stops } of ROUTES.filter((r) => !process.argv[2] || r.name.to
     await planner.plan(at);
     const again = Date.now() - t;
     const { road, heights, climb } = await finishPlan(plan);
-    const def = readCustom({ id: 'x', name, place: '', look: 'street', origin: plan.origin, stops, road, heights, streets: plan.streets, made: 0 });
+    const def = readCustom({ id: 'x', name, place: '', look: 'street', origin: plan.origin, stops, road, heights, widths: plan.widths, streets: plan.streets, made: 0 });
     if (!def) throw new Error('refused by readCustom');
     const track = customTrack(def);
     const tight = 1 / Math.max(...track.samples.map((s) => Math.abs(s.curve)));
@@ -38,6 +38,7 @@ for (const { name, stops } of ROUTES.filter((r) => !process.argv[2] || r.name.to
       }
     console.log(name.padEnd(28), `${(plan.length / 1000).toFixed(1)} km`, `${plan.corners} corners`, `climb ${climb.toFixed(0)} m`, `tightest ${tight.toFixed(0)} m`, `step error ${slip.toFixed(3)}`, `finished ${fin}/6`, fin ? `${(time / fin).toFixed(0)} s` : '', `| ${first} ms, again ${again} ms, ${JSON.stringify(def).length} bytes`);
     console.log('   ', plan.problems.map((p) => p.text).join(' ') || 'ok', '|', plan.streets.map(([s, n]) => `${s} ${n}`).join(', '));
+    console.log('    half widths', plan.widths.filter((_, i) => i % 10 === 0).map((w) => (w / 100).toFixed(1)).join(' '), '| on narrow streets', `${Math.round((plan.widths.filter((w) => w < 560).length / plan.widths.length) * 100)}%`);
   } catch (err) {
     console.log(name, 'FAILED', (err as Error).stack);
   }

@@ -6,6 +6,11 @@ import { Track, type TrackSample, type TrackTheme } from './track';
 /** Metres between stored road points, and between stored heights. */
 export const POINT_GAP = 10;
 export const HEIGHT_GAP = 40;
+/** Metres between stored road widths. */
+export const WIDTH_GAP = 20;
+/** Half widths a street may have, metres. */
+export const NARROWEST = 3.8;
+export const WIDEST = 8;
 /** How long a track may be, start to finish, metres. */
 export const MIN_LENGTH = 2000;
 export const MAX_LENGTH = 8000;
@@ -27,6 +32,8 @@ export interface CustomTrack {
   road: number[];
   /** Height in centimetres, one every HEIGHT_GAP. */
   heights: number[];
+  /** Half the width of the road in centimetres, one every WIDTH_GAP. Tracks made before widths were kept have none. */
+  widths?: number[];
   /** Street names, and how far along each one starts, metres. */
   streets: [number, string][];
   /** Bends on the way. */
@@ -43,7 +50,7 @@ function through(v: (i: number) => number, i: number, t: number) {
   return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
 }
 
-export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look'>): Track {
+export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look' | 'widths'>): Track {
   const n = def.road.length / 2;
   // Past the ends the road runs straight on.
   const reach = (get: (i: number) => number, count: number) => (i: number) =>
@@ -82,6 +89,13 @@ export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look'>)
   const track = new Track({ samples });
   track.theme = def.look;
   track.real = true;
+  const { widths } = def;
+  if (widths && def.look === 'street')
+    track.widths = Float32Array.from(samples, (_, s) => {
+      const i = Math.min(widths.length - 1, Math.floor(s / WIDTH_GAP));
+      const a = widths[i]!;
+      return (a + ((widths[i + 1] ?? a) - a) * (s / WIDTH_GAP - Math.floor(s / WIDTH_GAP))) / 100;
+    });
   return track;
 }
 
@@ -111,6 +125,7 @@ export function readCustom(raw: unknown): CustomTrack | null {
     stops: (Array.isArray(t.stops) ? t.stops : []).filter((p) => Array.isArray(p) && num(p[0], 180) && num(p[1], 85)).slice(0, 30).map((p) => [p[0], p[1]]),
     road: t.road,
     heights: t.heights,
+    ...(whole(t.widths, Math.floor(length / WIDTH_GAP), most) && t.widths!.every((w) => w >= NARROWEST * 100 && w <= WIDEST * 100) ? { widths: t.widths } : {}),
     streets: (Array.isArray(t.streets) ? t.streets : []).filter((q) => Array.isArray(q) && num(q[0], 2e4)).slice(0, 60).map((q) => [q[0], text(q[1], 40)]),
     corners: Math.max(0, Math.min(500, Math.floor(Number(t.corners)) || 0)),
     made: Number(t.made) || 0,

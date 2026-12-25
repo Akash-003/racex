@@ -33,7 +33,7 @@ export interface MapTile {
   names: { name: string; line: GridPoint[] }[];
   buildings: TileBuilding[];
   areas: TileArea[];
-  places: { kind: string; at: GridPoint }[];
+  places: { kind: string; name: string; at: GridPoint }[];
 }
 
 const ROADS: Record<string, RoadClass> = {
@@ -119,9 +119,10 @@ export function decode(tx: number, ty: number, data: ArrayBuffer): MapTile {
       else if (p.class === 'rail' || p.class === 'transit') tile.rails.push({ level: level(p), line });
     }
   });
+  // Signs are drawn in Latin letters, which the game's font has.
+  const latin = (p: Record<string, unknown>) => [p['name:en'], p['name:latin'], p.name].find((n) => typeof n === 'string' && /[A-Za-z0-9]/.test(n)) as string | undefined;
   each('transportation_name', (p, lines) => {
-    // Signs are drawn in Latin letters, which the game's font has.
-    const name = [p['name:en'], p['name:latin'], p.name].find((n) => typeof n === 'string' && /[A-Za-z0-9]/.test(n)) as string | undefined;
+    const name = latin(p);
     if (name && p.class !== 'path') for (const line of lines) tile.names.push({ name, line });
   });
   const inside = (r: GridPoint[]) => {
@@ -140,7 +141,7 @@ export function decode(tx: number, ty: number, data: ArrayBuffer): MapTile {
       if (kind && p.brunnel !== 'tunnel') tile.areas.push({ kind, rings });
     });
   each('poi', (p, points) => {
-    for (const at of points.flat()) if (inside([at])) tile.places.push({ kind: String(p.class), at });
+    for (const at of points.flat()) if (inside([at])) tile.places.push({ kind: String(p.class), name: latin(p) ?? '', at });
   });
   return tile;
 }

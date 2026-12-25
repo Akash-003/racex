@@ -21,7 +21,7 @@ for (const route of process.argv.slice(2).map(Number)) {
     const out = [ROUTES[route].name + (plan.problems.length ? ' PROBLEM ' + plan.problems[0].text : '')];
     const done = await finishPlan(plan);
     for (const look of CUSTOM_LOOKS.filter((l) => !only || l === only)) {
-      const def = { id: 'x', name: 'x', place: '', look, origin: plan.origin, stops: [], road: done.road, heights: done.heights, streets: plan.streets, corners: 0, made: 0 };
+      const def = { id: 'x', name: 'x', place: '', look, origin: plan.origin, stops: [], road: done.road, heights: done.heights, widths: plan.widths, streets: plan.streets, corners: 0, made: 0 };
       const track = customTrack(def);
       if (look === 'street') setSurroundings(track, await surroundingsOf(def, track));
       const t = performance.now();
@@ -32,7 +32,8 @@ for (const route of process.argv.slice(2).map(Number)) {
       const solid = []; const props = [];
       world.group.traverse((o) => { if (!o.isMesh || o === world.sky || o === world.water || world.clouds.getObjectById?.(o.id)) return; (o.isInstancedMesh ? props : solid).push(o); });
       const bad = [];
-      for (let s = 20; s < track.finishLine; s += 24) for (const x of [-7, 0, 7]) {
+      for (let s = 20; s < track.finishLine; s += 24) for (const k of [-1, 0, 1]) {
+        const x = k * track.half(s);
         const p = track.worldAt(s, x, { x: 0, y: 0, z: 0 });
         ray.set(new THREE.Vector3(p.x, p.y + 4, p.z), new THREE.Vector3(0, -1, 0)); ray.far = 3.8;
         const hit = ray.intersectObjects(solid, false)[0];
@@ -41,7 +42,7 @@ for (const route of process.argv.slice(2).map(Number)) {
       const m = new THREE.Matrix4(); const v = new THREE.Vector3();
       const { RoadIndex } = await import('/src/maps/surroundings.ts'); const near = new RoadIndex(track);
       let inRoad = 0;
-      for (const o of props) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); v.setFromMatrixPosition(m); const h = near.find(v.x, v.z, 8.2); if (h && v.y < track.samples[h.s].py + 4 && v.y > track.samples[h.s].py - 1.5) inRoad++; }
+      for (const o of props) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); v.setFromMatrixPosition(m); const h = near.find(v.x, v.z, 8.2); if (h && h.d < track.half(h.s) + 0.5 && v.y < track.samples[h.s].py + 4 && v.y > track.samples[h.s].py - 1.5) inRoad++; }
       out.push(`  ${look}: ${solid.length + props.length} meshes, built in ${ms | 0} ms, ${bad.length} spots covered ${bad.slice(0, 5).join('; ')}, ${inRoad} props on the road`);
       world.group.traverse((o) => o.geometry?.dispose());
     }
