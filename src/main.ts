@@ -695,7 +695,7 @@ async function finishTrack(made: CustomTrack) {
   }
   const f = facts(made);
   $('flight-name').textContent = made.name;
-  $('flight-info').textContent = [made.place, `${(f.metres / 1000).toFixed(1)} km`, `${made.corners} bends`, `${Math.round(f.climb)} m climb`, f.hard].filter(Boolean).join(' · ');
+  $('flight-info').textContent = [made.place, `${(f.metres / 1000).toFixed(1)} km`, `${made.corners} bends`, `${Math.round(f.climb)} m climb`, f.hard, '© OpenStreetMap contributors'].filter(Boolean).join(' · ');
   setMode('flight');
   view.fly();
   if (!kept) toast("STORAGE IS FULL: THIS TRACK WON'T BE KEPT");
