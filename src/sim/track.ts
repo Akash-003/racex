@@ -24,7 +24,7 @@ export interface TrackSample {
 /** Metres of road after the finish line. */
 export const FINISH_RUNOFF = 400;
 
-export type TrackTheme = 'coast' | 'canyon' | 'forest' | 'alpine' | 'city';
+export type TrackTheme = 'coast' | 'canyon' | 'forest' | 'alpine' | 'city' | 'street';
 
 export class Track {
   readonly samples: TrackSample[] = [];
@@ -34,7 +34,15 @@ export class Track {
   /** Where the race ends; the road keeps going past it so riders can slow down. */
   readonly finishLine: number;
 
-  constructor(sections: TrackSection[]) {
+  /** Made from bends and hills in order, or from ready samples one metre apart. */
+  constructor(shape: TrackSection[] | { samples: TrackSample[] }) {
+    if ('samples' in shape) this.samples = shape.samples;
+    else this.lay(shape);
+    this.length = this.samples.length - 1;
+    this.finishLine = this.length - FINISH_RUNOFF;
+  }
+
+  private lay(sections: TrackSection[]) {
     let px = 0;
     let pz = 0;
     let py = 0;
@@ -54,8 +62,6 @@ export class Track {
         py += slope;
       }
     }
-    this.length = this.samples.length - 1;
-    this.finishLine = this.length - FINISH_RUNOFF;
   }
 
   sample(s: number): TrackSample {

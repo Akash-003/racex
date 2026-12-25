@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ROAD_HALF_WIDTH, SHOULDER, type Track } from '../sim/track';
 import type { Rng } from '../sim/sim';
 import type { Assets, Impostor } from './assets';
+import { buildStreet } from './street';
 import { fbm, guardRail, impostor, noise, pbrMaterial, Planting, smoothstep, strip, variant } from './world';
 
 // Scenery for Timber Valley, Frost Pass and Midnight City. Their land lies on both sides of
@@ -41,6 +42,7 @@ const PROFILES: Partial<Record<Track['theme'], Profile>> = {
     return bank * smoothstep(7, 3, d) + drop + peaks;
   },
   city: (_s, d) => 0.14 * smoothstep(0, 0.15, d),
+  street: (_s, d) => 0.1 * smoothstep(0, 1.2, d),
 };
 
 /** The land's height in world space, measured from the nearest stretch of road. */
@@ -137,6 +139,7 @@ interface Opts {
 /** Build the land and everything standing on it. Returns what must move each frame, if anything. */
 export function buildLand(group: THREE.Group, land: Land, assets: Assets, aniso: number, opts: Opts) {
   if (land.track.theme === 'city') return buildCity(group, land, assets, aniso, opts);
+  if (land.track.theme === 'street') return buildStreet(group, land, assets, aniso, opts);
   const alpine = land.track.theme === 'alpine';
   const tint = new THREE.Color();
   const moss = new THREE.Color(0x6f9448);
@@ -532,6 +535,43 @@ class Walls {
   }
 }
 
+/** Street lamps on alternate sides: pole, arm and head. */
+export function streetLamps(group: THREE.Group, track: Track, lit: boolean) {
+  const p = { x: 0, y: 0, z: 0 };
+  const n = Math.floor(track.length / LAMP_GAP) * 2;
+  const pole = new THREE.CylinderGeometry(0.07, 0.11, 8, 8).translate(0, 4, 0);
+  const arm = new THREE.CylinderGeometry(0.045, 0.06, 3.4, 6).rotateZ(Math.PI / 2 - 0.12).translate(1.6, 8.1, 0);
+  const head = new THREE.CapsuleGeometry(0.13, 0.6, 4, 8).rotateZ(Math.PI / 2).scale(1, 0.45, 1.2).translate(3.4, 8.25, 0);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x2a2d33, metalness: 0.7, roughness: 0.45 });
+  const lampMat = new THREE.MeshStandardMaterial({ color: lit ? 0x222222 : 0xc9ccd0, emissive: 0xffc27a, emissiveIntensity: lit ? 6 : 0 });
+  const sets = [
+    [pole, steel],
+    [arm, steel],
+    [head, lampMat],
+  ] as const;
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const one = new THREE.Vector3(1, 1, 1);
+  const mats: THREE.Matrix4[] = [];
+  for (let i = 0; i < n; i++) {
+    // Matches the pools of light in the road's shader.
+    const right = i % 2 === 0;
+    const s = (i >> 1) * LAMP_GAP + (right ? 0 : LAMP_GAP / 2);
+    if (s >= track.length) continue;
+    const x = (right ? 1 : -1) * (E - 0.6);
+    track.worldAt(s, x, p);
+    // The arm reaches over the road.
+    q.setFromAxisAngle(up, track.headingAt(s) + (right ? 0 : Math.PI));
+    mats.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q, one));
+  }
+  for (const [geo, mat] of sets) {
+    const im = new THREE.InstancedMesh(geo, mat, mats.length);
+    mats.forEach((m, i) => im.setMatrixAt(i, m));
+    im.computeBoundingSphere();
+    group.add(im);
+  }
+}
+
 function buildCity(group: THREE.Group, land: Land, assets: Assets, aniso: number, opts: Opts) {
   const { track } = land;
   const { rng } = opts;
@@ -600,39 +640,7 @@ function buildCity(group: THREE.Group, land: Land, assets: Assets, aniso: number
   const shopTex = shopfronts(rng);
   group.add(shops.build(new THREE.MeshStandardMaterial({ map: shopTex, emissiveMap: shopTex, emissive: 0xffffff, emissiveIntensity: 0.95, roughness: 0.5 })));
 
-  // Street lamps on alternate sides: pole, arm and head
-  const n = Math.floor(track.length / LAMP_GAP) * 2;
-  const pole = new THREE.CylinderGeometry(0.07, 0.11, 8, 8).translate(0, 4, 0);
-  const arm = new THREE.CylinderGeometry(0.045, 0.06, 3.4, 6).rotateZ(Math.PI / 2 - 0.12).translate(1.6, 8.1, 0);
-  const head = new THREE.CapsuleGeometry(0.13, 0.6, 4, 8).rotateZ(Math.PI / 2).scale(1, 0.45, 1.2).translate(3.4, 8.25, 0);
-  const steel = new THREE.MeshStandardMaterial({ color: 0x2a2d33, metalness: 0.7, roughness: 0.45 });
-  const lampMat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffc27a, emissiveIntensity: 6 });
-  const sets = [
-    [pole, steel],
-    [arm, steel],
-    [head, lampMat],
-  ] as const;
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const one = new THREE.Vector3(1, 1, 1);
-  const mats: THREE.Matrix4[] = [];
-  for (let i = 0; i < n; i++) {
-    // Matches the pools of light in the road's shader.
-    const right = i % 2 === 0;
-    const s = (i >> 1) * LAMP_GAP + (right ? 0 : LAMP_GAP / 2);
-    if (s >= track.length) continue;
-    const x = (right ? 1 : -1) * (E - 0.6);
-    track.worldAt(s, x, p);
-    // The arm reaches over the road.
-    q.setFromAxisAngle(up, track.headingAt(s) + (right ? 0 : Math.PI));
-    mats.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y, p.z), q, one));
-  }
-  for (const [geo, mat] of sets) {
-    const im = new THREE.InstancedMesh(geo, mat, mats.length);
-    mats.forEach((m, i) => im.setMatrixAt(i, m));
-    im.computeBoundingSphere();
-    group.add(im);
-  }
+  streetLamps(group, track, true);
   // Red aircraft-warning lamps on the tallest roofs
   if (beacons.length) {
     const im = new THREE.InstancedMesh(new THREE.SphereGeometry(0.7, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.15) }), beacons.length);

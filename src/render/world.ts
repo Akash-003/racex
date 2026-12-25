@@ -43,6 +43,8 @@ const LOOKS: Record<TrackTheme, Look> = {
   alpine: { sunElevation: 24, sunAzimuth: 250, fog: 0xa9bfd9, turbidity: 1.2, rayleigh: 1.6, sunColor: 0xfff0dc, sunIntensity: 2.4, hemiSky: 0xc3d3ea, hemiGround: 0x8d99ab, hemiIntensity: 1.15, cloudOpacity: 0.6, haze: [160, 3000], ambient: 0.4 },
   // Night: street lamps from above, city glow all round. The "sun" stands in for the lamps.
   city: { sunElevation: 62, sunAzimuth: 160, fog: 0x141a2c, turbidity: 2, rayleigh: 1, sunColor: 0xffd9a6, sunIntensity: 1.1, hemiSky: 0x7f93c8, hemiGround: 0x3a3040, hemiIntensity: 1.05, cloudOpacity: 0, haze: [60, 1100], ambient: 1.35 },
+  // A real street on a bright, slightly hazy day.
+  street: { sunElevation: 46, sunAzimuth: 140, fog: 0xcfd6da, turbidity: 3.2, rayleigh: 1.1, sunColor: 0xfff1dc, sunIntensity: 2.7, hemiSky: 0xd6e2f0, hemiGround: 0x7d7468, hemiIntensity: 0.85, cloudOpacity: 0.55, haze: [90, 1300], ambient: 0.6 },
 };
 export const FOG_COLOR = LOOKS.coast.fog;
 /** The scenery being built or shown; landHeight follows it. */
@@ -272,6 +274,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   THEME = track.theme;
   const look = LOOKS[THEME];
   const canyon = THEME === 'canyon';
+  const street = THEME === 'street';
   const group = new THREE.Group();
   const rng = new Rng(42);
   const aniso = renderer.capabilities.getMaxAnisotropy();
@@ -326,7 +329,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   road.receiveShadow = true;
   group.add(road);
   // Gravel verges with a kerb lip
-  const gravel = THEME === 'alpine' ? snowMaterial(assets, aniso) : night ? pbrMaterial(assets.pbr.asphalt, 5, aniso, { color: 0xb8bcc8 }) : pbrMaterial(assets.pbr.gravel, 7, aniso, { color: canyon ? 0xe0b98e : THEME === 'forest' ? 0x9aa594 : 0xd8ccbb });
+  const gravel = THEME === 'alpine' ? snowMaterial(assets, aniso) : night || THEME === 'street' ? pbrMaterial(assets.pbr.asphalt, 5, aniso, { color: night ? 0xb8bcc8 : 0xcfc6b8 }) : pbrMaterial(assets.pbr.gravel, 7, aniso, { color: canyon ? 0xe0b98e : THEME === 'forest' ? 0x9aa594 : 0xd8ccbb });
   for (const side of [-1, 1]) {
     const xs: [number, number][] =
       side < 0
@@ -446,7 +449,8 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   reflGeo.translate(0, 0.82, 0);
   const refl = new THREE.InstancedMesh(reflGeo, new THREE.MeshStandardMaterial({ color: 0xff8a1a, emissive: 0xff7a00, emissiveIntensity: 1.6 }), Math.ceil(track.length / 40));
   n = 0;
-  for (let s = 20; s < track.length; s += 40) {
+  // A street has kerbs instead, and shop signs instead of billboards.
+  for (let s = 20; s < track.length && !street; s += 40) {
     track.worldAt(s, E + 0.6, p);
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), track.headingAt(s));
     m4.compose(v.set(p.x, p.y + ground(s, E + 0.6), p.z), q, sc);
@@ -464,7 +468,7 @@ export function buildWorld(track: Track, renderer: THREE.WebGLRenderer, assets: 
   // Billboards on the hillside
   const boardTex = [billboardTexture(0), billboardTexture(1), billboardTexture(2)];
   const legMat = new THREE.MeshStandardMaterial({ color: 0x51555e, metalness: 0.6, roughness: 0.5 });
-  for (let i = 0, s = 380; s < track.finishLine - 200; s += 620, i++) {
+  for (let i = 0, s = 380; s < track.finishLine - 200 && !street; s += 620, i++) {
     const g = new THREE.Group();
     const face = new THREE.Mesh(new THREE.PlaneGeometry(9, 4.2), new THREE.MeshStandardMaterial({ map: boardTex[i % 3], roughness: 0.6, emissive: 0xffffff, emissiveMap: boardTex[i % 3], emissiveIntensity: night ? 0.9 : 0.15 }));
     face.position.y = 5.2;
