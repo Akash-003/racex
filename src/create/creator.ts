@@ -102,11 +102,15 @@ function start(edit: CustomTrack | null) {
     mine.addLayer({ id: 'ride', type: 'line', source: 'ride', layout: line, paint: { 'line-color': '#e10f21', 'line-width': 5.5 } }, 'road-names');
     if (edit) fit();
   });
-  let failed = false;
+  // One message is enough, and none once some of the map is there.
+  let quiet = false;
+  map.on('data', (e) => {
+    if (e.dataType === 'source' && e.sourceId === 'map' && e.tile) quiet = true;
+  });
   map.on('error', (e) => {
     console.warn(e.error);
-    if (failed || mine.isSourceLoaded('map')) return;
-    failed = true;
+    if (quiet) return;
+    quiet = true;
     say("The map can't load. Check your internet connection.", true);
   });
   map.on('click', (e) => void tapped({ lng: e.lngLat.lng, lat: e.lngLat.lat }, e.point));
