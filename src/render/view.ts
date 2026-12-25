@@ -104,7 +104,7 @@ export interface Quality {
 
 export type GraphicsLevel = 'auto' | 'high' | 'low';
 
-export type CameraMode = 'chase' | 'attract' | 'finish';
+export type CameraMode = 'chase' | 'attract' | 'finish' | 'flight';
 
 const VignetteShader = {
   uniforms: { tDiffuse: { value: null }, amount: { value: 0.35 } },
@@ -147,6 +147,7 @@ export class View {
   private graphics: GraphicsLevel = 'auto';
   private effects = true; // bloom and shadows; auto turns them off on slow devices
   private camX = 0;
+  private flown = 0; // how far along the track the camera flight is
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private orbit = 0;
@@ -220,9 +221,14 @@ export class View {
   private worlds = new Map<Track, World>();
 
   /** Build a track ahead of time and draw it once, so showing it later is instant. */
-  async prepare(track: Track) {
-    if (this.worlds.has(track)) return;
-    const shown = this.world;
+  prepare(track: Track) {
+    if (this.worlds.has(track)) return Promise.resolve();
+    return (this.busy = this.raise(track).finally(() => (this.busy = null)));
+  }
+  /** Set while a track is being prepared: the picture holds still until it is done. */
+  busy: Promise<void> | null = null;
+
+  private async raise(track: Track) {
     this.show(track);
     // Everything must be drawn, wherever the camera is, for its data to reach the graphics card.
     const culled: THREE.Object3D[] = [];
@@ -231,10 +237,10 @@ export class View {
       o.frustumCulled = false;
     });
     await this.warmUp();
-    this.render(0);
+    this.draw(0);
     this.catchUp();
     for (const o of culled) o.frustumCulled = true;
-    this.show(shown.track);
+    this.show(this.sim.track);
   }
 
   /** Every machine seen so far, by colour and type, built once and kept. */
@@ -303,6 +309,31 @@ export class View {
     this.world = this.buildScenery(track);
     this.setEffects(this.effects);
     this.frameTimes.length = 0;
+  }
+
+  /** Start the flight over the track from its beginning. */
+  fly() {
+    this.flown = 0;
+    this.cameraMode = 'flight';
+    this.updateCamera(0, true);
+  }
+
+  /** Let go of a track's scenery. Pictures and models that other tracks use stay. */
+  forget(track: Track) {
+    const world = this.worlds.get(track);
+    if (!world || world === this.world) return;
+    this.worlds.delete(track);
+    world.sun.shadow.map?.dispose();
+    world.group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.geometry) return;
+      mesh.geometry.dispose();
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+      for (const m of [mesh.material].flat()) {
+        for (const v of Object.values(m)) if (v instanceof THREE.CanvasTexture) v.dispose();
+        m.dispose();
+      }
+    });
   }
 
   /** Compile the shaders for what is on screen without freezing the page. */
@@ -565,6 +596,14 @@ export class View {
       this.camTurn += ((p.state === 'riding' ? p.yaw * 5 + p.lean * 0.5 : 0) - this.camTurn) * (snap ? 1 : 1 - Math.exp(-dt * 4));
       const look = track.worldAt(followS + 14, this.camX * 0.85 + this.camTurn, this.tmp2);
       this.camLook.set(look.x, look.y + 0.9, look.z);
+    } else if (this.cameraMode === 'flight') {
+      // Low over the rooftops from the start to the finish, and round again.
+      this.flown = (this.flown + dt * 95) % track.finishLine;
+      const from = track.worldAt(this.flown, 0, this.tmp);
+      const to = track.worldAt(this.flown + 150, 0, this.tmp2);
+      const smooth = this.flown < 2 || snap ? 1 : 1 - Math.exp(-dt * 1.6);
+      this.camPos.lerp(new THREE.Vector3(from.x, from.y + 34, from.z), smooth);
+      this.camLook.lerp(new THREE.Vector3(to.x, to.y + 3, to.z), smooth);
     } else {
       const showroom = this.cameraMode === 'attract';
       // Showroom: a turntable around your bike (drag to turn it). Finish: a sweep around the rider.
@@ -613,13 +652,17 @@ export class View {
 
     // Keep the sun's shadow box centred on the player.
     const w = this.world;
-    const pp = track.worldAt(p.s + 8, p.x, this.tmp);
+    const pp = this.cameraMode === 'flight' ? track.worldAt(this.flown + 70, 0, this.tmp) : track.worldAt(p.s + 8, p.x, this.tmp);
     w.sun.position.set(pp.x + w.sunDir.x * 150, pp.y + w.sunDir.y * 150, pp.z + w.sunDir.z * 150);
     w.sun.target.position.set(pp.x, pp.y, pp.z);
     w.sun.target.updateMatrixWorld();
   }
 
   render(dt: number, alpha = 1) {
+    if (!this.busy) this.draw(dt, alpha);
+  }
+
+  private draw(dt: number, alpha = 1) {
     // Before drawing: resizing clears the picture, and a cleared picture shows as a flicker.
     this.adaptResolution(dt);
     this.alpha = alpha;

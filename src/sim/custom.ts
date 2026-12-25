@@ -29,6 +29,8 @@ export interface CustomTrack {
   heights: number[];
   /** Street names, and how far along each one starts, metres. */
   streets: [number, string][];
+  /** Bends on the way. */
+  corners: number;
   made: number;
 }
 
@@ -79,6 +81,7 @@ export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look'>)
   }
   const track = new Track({ samples });
   track.theme = def.look;
+  track.real = true;
   return track;
 }
 
@@ -109,6 +112,7 @@ export function readCustom(raw: unknown): CustomTrack | null {
     road: t.road,
     heights: t.heights,
     streets: (Array.isArray(t.streets) ? t.streets : []).filter((q) => Array.isArray(q) && num(q[0], 2e4)).slice(0, 60).map((q) => [q[0], text(q[1], 40)]),
+    corners: Math.max(0, Math.min(500, Math.floor(Number(t.corners)) || 0)),
     made: Number(t.made) || 0,
   };
 }

@@ -3,7 +3,11 @@ import { Input } from './input/input';
 import { loadAssets } from './render/assets';
 import { View, type GraphicsLevel } from './render/view';
 import { BIKES, DIFFICULTY, MAX_LEVEL, NO_UPGRADES, RaceSim, TOP_SPEED, UPGRADE_ORDER, UPGRADES, seatColor, tunedBike, type Upgrades } from './sim/sim';
-import { TRACKS, type Track } from './sim/track';
+import { TRACKS, type Track, type TrackInfo, type TrackTheme } from './sim/track';
+import { type CustomTrack, customTrack, readCustom } from './sim/custom';
+import { facts } from './create/rating';
+import { surroundingsOf } from './maps/surroundings';
+import { setSurroundings } from './render/street';
 import { RaceLink } from './net/race';
 import { cleanCode, cleanName, makeCode, Room, validCode, type RaceStart } from './net/room';
 import type { BikeKind, Difficulty, SimEvent } from './sim/types';
@@ -28,18 +32,43 @@ const save = (key: string, value: string) => {
     // Not saved; it still applies to this visit.
   }
 };
+/** Tracks the player made, after the built-in ones. */
+interface Course extends TrackInfo {
+  custom?: CustomTrack;
+}
+const MINE = 'racex-mine';
+const MOST_MINE = 40;
+let mine: CustomTrack[] = [];
+try {
+  const saved = JSON.parse(load(MINE) ?? '[]') as unknown;
+  if (Array.isArray(saved)) mine = saved.map(readCustom).filter((t) => t !== null);
+} catch {
+  // Unreadable save: only the built-in tracks.
+}
+const courseOf = (custom: CustomTrack): Course => {
+  const f = facts(custom);
+  return { id: custom.id, name: custom.name, blurb: [custom.place, f.hard].filter(Boolean).join(' · '), build: () => customTrack(custom), custom };
+};
+let courses: Course[] = [...TRACKS, ...mine.map(courseOf)];
+/** The built-in track whose music and prize level suit a made one. */
+const STAND_IN: Record<TrackTheme, string> = { coast: 'coast', forest: 'forest', canyon: 'canyon', alpine: 'alpine', city: 'city', street: 'city' };
+const songFor = (c: Course) => (c.custom ? STAND_IN[c.custom.look] : c.id);
 const builtTracks = new Map<string, Track>();
 const trackFor = (i: number) => {
-  const info = TRACKS[i]!;
+  const info = courses[i]!;
   let t = builtTracks.get(info.id);
   if (!t) builtTracks.set(info.id, (t = info.build()));
   return t;
 };
-let trackIdx = Math.max(0, TRACKS.findIndex((t) => t.id === (new URLSearchParams(location.search).get('track') ?? load('racex-track'))));
+const wantedId = new URLSearchParams(location.search).get('track') ?? load('racex-track');
+/** A made track chosen last time. It needs the map, so a built-in one stands in until it is ready. */
+const wantedMade = courses.find((c) => c.custom && c.id === wantedId);
+let trackIdx = Math.max(0, TRACKS.findIndex((t) => t.id === (wantedMade ? songFor(wantedMade) : wantedId)));
 let track = trackFor(trackIdx);
 /** Prize money per finishing place. Harder tracks pay more. */
 const PRIZES = [1500, 1000, 700, 400, 250, 100];
 const PAY: Record<string, number> = { coast: 1, forest: 1.1, canyon: 1.3, alpine: 1.5, city: 1.4 };
+const payFor = (c: Course) => (c.custom ? facts(c.custom).pay : (PAY[c.id] ?? 1));
 let cash = Math.max(0, Number(load('racex-cash')) || 0);
 const DIFF_ORDER: Difficulty[] = ['easy', 'normal', 'hard'];
 let difficulty: Difficulty = (DIFF_ORDER as string[]).includes(load('racex-diff') ?? '') ? (load('racex-diff') as Difficulty) : 'normal';
@@ -66,7 +95,7 @@ try {
 let sim = new RaceSim(track, seed, bikeChoice, garage[bikeChoice], difficulty);
 const audio = new Audio();
 
-type Mode = 'loading' | 'menu' | 'lobby' | 'shop' | 'settings' | 'racing' | 'paused' | 'finishing' | 'finished';
+type Mode = 'loading' | 'menu' | 'create' | 'flight' | 'lobby' | 'shop' | 'settings' | 'racing' | 'paused' | 'finishing' | 'finished';
 let mode: Mode = 'loading';
 const STEP = 1 / 60;
 let acc = 0;
@@ -297,6 +326,8 @@ function setMode(m: Mode) {
   (document.activeElement as HTMLElement | null)?.blur();
   $('loading').classList.toggle('gone', m !== 'loading');
   show('start', m === 'menu');
+  show('create', m === 'create');
+  show('flight', m === 'flight');
   show('lobby', m === 'lobby');
   show('shop', m === 'shop');
   show('settings', m === 'settings');
@@ -305,10 +336,10 @@ function setMode(m: Mode) {
   show('hud', m === 'racing' || m === 'paused' || m === 'finishing');
   show('touch', input.isTouch && m === 'racing');
   if (m === 'paused') showPause();
-  if (view) view.cameraMode = m === 'menu' || m === 'lobby' || m === 'shop' || (m === 'settings' && settingsFrom === 'menu') ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
+  if (view) view.cameraMode = m === 'flight' ? 'flight' : m === 'menu' || m === 'lobby' || m === 'shop' || m === 'create' || (m === 'settings' && settingsFrom === 'menu') ? 'attract' : m === 'finishing' || m === 'finished' ? 'finish' : 'chase';
   if (m !== 'racing' && m !== 'finishing') audio.engine(0, 0, false, false);
   const riding = m === 'racing' || m === 'finishing';
-  audio.setMusic(TRACKS[trackIdx]!.id, riding || m === 'paused' || (m === 'settings' && settingsFrom === 'paused'), riding ? 0.7 : m === 'menu' || m === 'lobby' || m === 'shop' ? 1 : 0.5);
+  audio.setMusic(songFor(courses[trackIdx]!), riding || m === 'paused' || (m === 'settings' && settingsFrom === 'paused'), riding ? 0.7 : m === 'menu' || m === 'flight' || m === 'lobby' || m === 'shop' ? 1 : 0.5);
   if (m !== 'racing') audio.siren(0);
   if (m !== 'racing' && m !== 'finishing') document.body.classList.remove('cop-chase');
 }
@@ -320,7 +351,7 @@ function showResults() {
   const wrecked = p.state === 'wrecked';
   $('finish-kicker').textContent = wrecked ? 'RACE OVER' : p.place <= 3 ? 'QUALIFIED' : 'RACE COMPLETE';
   $('finish-title').textContent = busted ? 'BUSTED' : wrecked ? 'WRECKED' : `${ordinal(p.place)} PLACE`;
-  const prize = wrecked || !p.place ? 0 : Math.round((PRIZES[p.place - 1] ?? 0) * (PAY[TRACKS[trackIdx]!.id] ?? 1) * DIFFICULTY[difficulty].prize);
+  const prize = wrecked || !p.place ? 0 : Math.round((PRIZES[p.place - 1] ?? 0) * payFor(courses[trackIdx]!) * DIFFICULTY[difficulty].prize);
   cash += prize;
   save('racex-cash', String(cash));
   showCash();
@@ -423,7 +454,15 @@ async function readyControls() {
 let started = false;
 async function startGame() {
   if (mode !== 'menu') return;
+  const waiting = raising;
   await readyControls();
+  // A made track may still be going up: ride it as soon as it stands.
+  if (waiting && courses[trackIdx] === waiting.course) {
+    show('building', true);
+    await waiting.done.catch(() => false);
+    show('building', false);
+  }
+  await view.busy;
   if (mode !== 'menu') return;
   if (started || sim.player.bike.kind !== bikeChoice) newRace();
   started = true;
@@ -526,23 +565,169 @@ $('shop-btn2').addEventListener('click', openShop);
 $('shop-done').addEventListener('click', closeShop);
 
 // ---------- Track picker ----------
+let deleteAsked = 0;
 function showTrack() {
-  const info = TRACKS[trackIdx]!;
+  const info = courses[trackIdx]!;
   $('trk-name').textContent = info.name.toUpperCase();
-  $('trk-info').textContent = `${(track.finishLine / 1000).toFixed(1)} km · ${info.blurb}`;
+  $('trk-name').classList.toggle('long', info.name.length > 18);
+  const km = (info.custom ? facts(info.custom).metres : track.finishLine) / 1000;
+  $('trk-info').textContent = `${km.toFixed(1)} km · ${info.blurb}`;
+  show('trk-edit', !!info.custom);
+  show('trk-delete', !!info.custom);
+  deleteAsked = 0;
+  $('trk-delete').textContent = 'DELETE';
+  $('trk-delete').classList.remove('sure');
 }
 function chooseTrack(step: number) {
-  showTrackAt((trackIdx + step + TRACKS.length) % TRACKS.length);
-  save('racex-track', TRACKS[trackIdx]!.id);
+  showTrackAt((trackIdx + step + courses.length) % courses.length);
+  save('racex-track', courses[trackIdx]!.id);
 }
 function showTrackAt(i: number) {
   trackIdx = i;
+  const course = courses[i]!;
+  audio.setMusic(songFor(course), false);
+  if (course.custom && !builtTracks.has(course.id)) {
+    showTrack();
+    $('trk-info').textContent += ' · Building';
+    void raise(course);
+    return;
+  }
   track = trackFor(i);
-  audio.setMusic(TRACKS[trackIdx]!.id, false);
   showTrack();
-  // Every track was built while the game loaded, so this is instant.
+  // Every built-in track was built while the game loaded, so this is instant.
   if ((mode === 'menu' || mode === 'lobby') && view) newRace();
 }
+
+/** The made track whose scenery is in memory. One at a time: phones have little to spare. */
+let raised: { id: string; track: Track } | null = null;
+let raising: { course: Course; done: Promise<boolean> } | null = null;
+/** Build a made track and put it on screen, if it is still the chosen one by then. */
+function raise(course: Course) {
+  if (raising?.course === course) return raising.done;
+  const work = async () => {
+    const next = course.build();
+    if (course.custom!.look === 'street') {
+      try {
+        setSurroundings(next, await Promise.race([surroundingsOf(course.custom!, next), new Promise<never>((_, no) => setTimeout(() => no(new Error('The map took too long')), 15000))]));
+      } catch (err) {
+        console.error(err);
+        toast('NO MAP: BUILDINGS LEFT OUT');
+      }
+    }
+    // Quick taps through the list must not build every track on the way.
+    await new Promise((r) => setTimeout(r, 250));
+    if (courses[trackIdx] !== course) return false;
+    await nextFrame();
+    await nextFrame();
+    await view.prepare(next);
+    if (courses[trackIdx] !== course) {
+      view.forget(next);
+      return false;
+    }
+    const old = raised;
+    raised = { id: course.id, track: next };
+    builtTracks.set(course.id, next);
+    track = next;
+    showTrack();
+    newRace();
+    if (old) {
+      builtTracks.delete(old.id);
+      if (old.id === course.id) builtTracks.set(course.id, next);
+      view.forget(old.track);
+    }
+    return true;
+  };
+  const job = { course, done: work().finally(() => raising === job && (raising = null)) };
+  raising = job;
+  return job.done;
+}
+
+// ---------- Tracks of your own ----------
+function keepMine() {
+  try {
+    localStorage.setItem(MINE, JSON.stringify(mine));
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function openCreator(edit: CustomTrack | null = null) {
+  if (mode !== 'menu') return;
+  if (!edit && mine.length >= MOST_MINE) return toast(`YOU HAVE ${MOST_MINE} TRACKS: DELETE ONE FIRST`);
+  const button = $('create-btn');
+  button.textContent = 'OPENING THE MAP';
+  try {
+    const creator = await import('./create/creator');
+    if (mode !== 'menu') return;
+    setMode('create');
+    creator.openCreator({ load, save, close: () => setMode('menu'), finish: (made) => void finishTrack(made) }, edit);
+  } catch (err) {
+    console.error(err);
+    if ((mode as Mode) === 'create') setMode('menu');
+    toast("THE MAP CAN'T OPEN HERE");
+  } finally {
+    button.textContent = 'CREATE A TRACK';
+  }
+}
+/** A finished track: keep it, build it and fly over it. */
+async function finishTrack(made: CustomTrack) {
+  const at = mine.findIndex((t) => t.id === made.id);
+  if (at >= 0) mine[at] = made;
+  else mine.push(made);
+  const kept = keepMine();
+  courses = [...TRACKS, ...mine.map(courseOf)];
+  trackIdx = courses.findIndex((c) => c.id === made.id);
+  save('racex-track', made.id);
+  builtTracks.delete(made.id);
+  show('building', true);
+  const course = courses[trackIdx]!;
+  let up = false;
+  try {
+    up = await raise(course);
+  } catch (err) {
+    console.error(err);
+  }
+  show('building', false);
+  if (!up) {
+    showTrackAt(0);
+    setMode('menu');
+    return toast("THAT TRACK COULDN'T BE BUILT");
+  }
+  const f = facts(made);
+  $('flight-name').textContent = made.name;
+  $('flight-info').textContent = [made.place, `${(f.metres / 1000).toFixed(1)} km`, `${made.corners} bends`, `${Math.round(f.climb)} m climb`, f.hard].filter(Boolean).join(' · ');
+  setMode('flight');
+  view.fly();
+  if (!kept) toast("STORAGE IS FULL: THIS TRACK WON'T BE KEPT");
+}
+$('create-btn').addEventListener('click', () => void openCreator());
+$('trk-edit').addEventListener('click', () => void openCreator(courses[trackIdx]!.custom ?? null));
+$('trk-delete').addEventListener('click', () => {
+  const course = courses[trackIdx]!;
+  if (!course.custom) return;
+  if (performance.now() - deleteAsked > 4000) {
+    deleteAsked = performance.now();
+    $('trk-delete').textContent = 'TAP AGAIN TO DELETE';
+    $('trk-delete').classList.add('sure');
+    return;
+  }
+  mine = mine.filter((t) => t !== course.custom);
+  keepMine();
+  courses = courses.filter((c) => c !== course);
+  showTrackAt(Math.min(trackIdx, courses.length - 1));
+  save('racex-track', courses[trackIdx]!.id);
+  if (raised?.id === course.id && raised.track !== track) {
+    view.forget(raised.track);
+    builtTracks.delete(raised.id);
+    raised = null;
+  }
+});
+$('flight-menu').addEventListener('click', () => setMode('menu'));
+$('flight-ride').addEventListener('click', () => {
+  setMode('menu');
+  void startGame();
+});
+
 function showDifficulty() {
   document.querySelectorAll<HTMLButtonElement>('#diff button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.diff === difficulty)));
   $('diff-blurb').textContent = DIFFICULTY[difficulty].blurb;
@@ -732,12 +917,18 @@ addEventListener('keydown', (e) => {
     if (e.code === 'Escape') setMode(settingsFrom);
     return;
   }
+  if (mode === 'create') return;
+  if (mode === 'flight') {
+    if (e.code === 'Escape') setMode('menu');
+    else if (e.code === 'Enter' && !(e.target as HTMLElement).closest?.('button')) $('flight-ride').click();
+    return;
+  }
   if (mode === 'lobby') {
     if (e.code === 'Escape' && !room) setMode('menu');
     return;
   }
   // Enter or Space on these buttons opens their screen, not a race.
-  if ((e.target as HTMLElement).closest?.('#shop-btn, #settings-btn, #friends-btn')) return;
+  if ((e.target as HTMLElement).closest?.('#shop-btn, #settings-btn, #friends-btn, .trk-own button')) return;
   if (mode === 'shop' && (e.code === 'Escape' || e.code === 'Enter')) {
     closeShop();
     return;
@@ -778,6 +969,8 @@ let roomTimer = 0;
 
 function openLobby(code = '') {
   if (code) codeField.value = code;
+  // Friends don't have your own tracks yet.
+  if (trackIdx >= TRACKS.length) showTrackAt(0);
   $('net-error').textContent = '';
   renderRoom();
   setMode('lobby');
@@ -1082,8 +1275,8 @@ function frame(now: number) {
       listResults();
     }
   }
-  // The loading screen covers the picture, and drawing would stall on unfinished shaders.
-  if (mode !== 'loading') view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' || behind ? Math.min(1, acc / STEP) : 1);
+  // The loading screen or the map covers the picture, and drawing would stall on unfinished shaders.
+  if (mode !== 'loading' && mode !== 'create') view.render(dt, mode === 'racing' || mode === 'finishing' || mode === 'finished' || behind ? Math.min(1, acc / STEP) : 1);
 }
 
 const TIPS = [
@@ -1219,7 +1412,10 @@ async function boot() {
     await loading.done();
     const invited = cleanCode(new URLSearchParams(location.search).get(ROOM_PARAM) ?? '');
     if (validCode(invited)) openLobby(invited);
-    else setMode('menu');
+    else {
+      setMode('menu');
+      if (wantedMade) showTrackAt(courses.indexOf(wantedMade));
+    }
     last = performance.now();
     requestAnimationFrame(frame);
   } catch (err) {

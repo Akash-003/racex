@@ -1,3 +1,4 @@
+import { RoadIndex } from '../maps/surroundings';
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
@@ -130,7 +131,7 @@ function canyonHeight(s: number, x: number) {
 export function strip(
   track: Track,
   profile: [number, number][],
-  opts: { land?: boolean | ((s: number, x: number) => number); uv?: 'world' | 'road'; color?: (s: number, x: number, h: number) => THREE.Color | null; step?: number } = {},
+  opts: { land?: boolean | ((s: number, x: number) => number); uv?: 'world' | 'road'; color?: (s: number, x: number, h: number) => THREE.Color | null; step?: number; clear?: RoadIndex | null } = {},
 ) {
   const step = opts.step ?? STEP;
   const rows = Math.floor(track.length / step) + 1;
@@ -178,10 +179,31 @@ export function strip(
     const width = Math.abs(profile[(b % cols)]![0] - profile[(a % cols)]![0]) || Math.abs(profile[(c % cols)]![0] - profile[(a % cols)]![0]);
     return turn(a, b, c) * way < width * step * 0.12;
   };
+  // Real roads come back past themselves: land from one stretch must not lie across another.
+  const crossed = new Uint8Array(opts.clear ? rows * cols : 0);
+  if (opts.clear) {
+    const E = ROAD_HALF_WIDTH + SHOULDER;
+    const every = Math.max(1, Math.round(8 / step));
+    for (let r = 0; r < rows; r += every)
+      for (let k = 0; k < cols - 1; k++) {
+        const x0 = profile[k]![0];
+        const x1 = profile[k + 1]![0];
+        const n = Math.ceil(Math.abs(x1 - x0) / 8);
+        for (let i = 0; i <= n; i++) {
+          const x = x0 + ((x1 - x0) * i) / n;
+          if (Math.abs(x) < E + 6) continue;
+          track.worldAt(Math.min(track.length - 0.01, r * step), x, p);
+          if (!opts.clear.find(p.x, p.z, E + 5)) continue;
+          for (let q = Math.max(0, r - every); q < Math.min(rows, r + every); q++) crossed[q * cols + k] = 1;
+          break;
+        }
+      }
+  }
   const idx: number[] = [];
   for (let r = 0; r < rows - 1; r++) {
     for (let k = 0; k < cols - 1; k++) {
       const a = r * cols + k;
+      if (crossed[a]) continue;
       const b = a + 1;
       const d = a + cols;
       const e = d + 1;

@@ -30,6 +30,8 @@ export class Track {
   readonly samples: TrackSample[] = [];
   /** Which scenery the renderer builds around this road. */
   theme: TrackTheme = 'coast';
+  /** Follows real roads, which may pass close to themselves. */
+  real = false;
   readonly length: number;
   /** Where the race ends; the road keeps going past it so riders can slow down. */
   readonly finishLine: number;

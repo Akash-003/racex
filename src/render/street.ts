@@ -475,7 +475,7 @@ function paintGround(group: THREE.Group, land: Land, near: RoadIndex, assets: As
   // Beyond the painted part, plain land runs to the haze.
   const far = pbrMaterial(assets.pbr.gravel, 9, aniso, { envMapIntensity: 0.5, vertexColors: true });
   const wet = map.areas.filter((a) => a.kind === 'water');
-  const dry = new THREE.Color(open ? 0x8fa67a : 0x9cabb0);
+  const dry = new THREE.Color(open ? 0x8fa67a : 0x8aa3ae);
   const sea = new THREE.Color(0x5f8796);
   for (const side of [-1, 1]) {
     const xs = [PAINTED - 0.5, 210, 320, 480, 700].map((c) => side * (E + c));

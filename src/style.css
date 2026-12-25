@@ -51,6 +51,7 @@ h2 { margin: 0; font: 600 60px/0.95 var(--display); text-transform: uppercase; }
 .track-pick { display: flex; align-items: center; gap: 4px; margin-top: clamp(20px, 5vh, 52px); }
 .trk-text { order: -1; min-width: 330px; }
 .trk-text b { display: block; font: 600 52px/1 var(--display); text-transform: uppercase; }
+.trk-text b.long { font-size: 38px; line-height: 1.37; }
 .trk-text small { display: block; margin-top: 8px; font-size: 14px; color: var(--dim); }
 .trk-arrow { width: 44px; height: 44px; font: 400 30px/1 var(--ui); background: var(--panel); }
 .trk-arrow:hover { background: #fff; color: #08090a; }
@@ -240,6 +241,64 @@ body.touch .readout em { display: none; }
 .btn:disabled { opacity: 0.45; cursor: default; background: rgba(242, 243, 244, 0.08); color: var(--ink); }
 #progress-track .dot.friend { width: 12px; height: 12px; margin: -6px 0 0 -6px; box-shadow: 0 0 0 2px #fff; z-index: 1; }
 
+/* Track creator */
+.trk-own { display: flex; gap: 2px; margin-top: 16px; }
+.trk-own button { padding: 11px 16px; font: 600 16px/1 var(--display); letter-spacing: 0.06em; background: var(--panel); }
+.trk-own button:hover { background: var(--ink); color: #08090a; }
+.trk-own button.sure { background: var(--red); color: #fff; }
+.create { z-index: 12; display: grid; grid-template-columns: calc(392px + var(--safe-l)) 1fr; background: #0b0c0e; }
+.mk-panel { overflow: auto; padding: 28px 26px calc(22px + var(--safe-b)) calc(26px + var(--safe-l)); touch-action: pan-y; }
+.mk-step { display: flex; flex-direction: column; gap: 16px; min-height: 100%; }
+.mk-step h2 { font-size: 42px; }
+.create .mk-step .btn, .flight .flight-go .btn { margin: 0; }
+.mk-map { position: relative; min-width: 0; height: 100%; background: #121417; font-family: var(--ui); }
+.mk-map canvas { outline: none; }
+.mk-find { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.mk-find input { min-width: 0; padding: 13px 14px; border: 0; border-radius: 0; font: 500 17px/1.2 var(--ui); color: var(--ink); background: rgba(242, 243, 244, 0.1); user-select: text; -webkit-user-select: text; touch-action: manipulation; appearance: none; }
+.mk-find input::placeholder { color: rgba(242, 243, 244, 0.5); }
+.mk-find #mk-near { grid-column: 1 / -1; }
+.mk-find .btn { font-size: 17px; }
+.mk-found { display: grid; }
+.mk-found:empty { display: none; }
+.mk-found button { display: grid; gap: 3px; padding: 10px 2px; text-align: left; border-bottom: 1px solid var(--faint); }
+.mk-found button:hover b { color: var(--red); }
+.mk-found b { font: 600 18px/1.1 var(--display); }
+.mk-found small, .mk-found p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--dim); }
+.mk-say { margin: 0; min-height: 2.9em; font-size: 16px; line-height: 1.45; }
+.mk-say.bad { padding-left: 12px; border-left: 3px solid var(--red); }
+.mk-hint { margin: 0; font-size: 14px; line-height: 1.45; color: var(--dim); }
+.mk-length { position: relative; height: 4px; background: var(--faint); }
+.mk-length i { display: block; width: 0; height: 100%; background: var(--dim); transition: width 0.25s; }
+.mk-length i.ok { background: var(--red); }
+.mk-length b { position: absolute; top: -4px; width: 2px; height: 12px; background: var(--ink); }
+.mk-facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0; }
+.mk-facts > div { display: flex; flex-direction: column-reverse; gap: 5px; }
+.mk-facts dt { font-size: 13px; color: var(--dim); }
+.mk-facts dd { margin: 0; font: 600 28px/1 var(--display); font-variant-numeric: tabular-nums; }
+.mk-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mk-row:last-child { grid-template-columns: 1fr 1.7fr; margin-top: auto; }
+.mk-row .btn { text-align: center; }
+.mk-looks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.mk-looks button { padding: 16px 14px; font: 600 20px/1 var(--display); text-align: left; background: rgba(242, 243, 244, 0.08); }
+.mk-looks button:hover { background: rgba(242, 243, 244, 0.2); }
+.mk-looks button[aria-checked='true'] { background: var(--ink); color: #08090a; }
+.mk-pin { width: 28px; height: 28px; padding: 0; border: 2px solid #08090a; border-radius: 50%; background: #fff; color: #08090a; font: 700 15px/1 var(--display); cursor: grab; }
+.mk-pin::before { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
+.mk-pin.first { background: var(--red); color: #fff; border-color: #fff; }
+.mk-flag { padding: 5px 9px; background: #fff; color: #08090a; font: 700 14px/1 var(--display); letter-spacing: 0.06em; pointer-events: none; }
+.mk-trouble { width: 46px; height: 46px; border: 3px solid #fff; border-radius: 50%; outline: 3px solid var(--red); pointer-events: none; }
+.mk-map .maplibregl-ctrl.maplibregl-ctrl-attrib { background: rgba(9, 10, 12, 0.8); color: var(--dim); font: 400 11px/1.6 var(--ui); }
+.mk-map .maplibregl-ctrl.maplibregl-ctrl-attrib a { color: var(--dim); }
+.flight { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 0 calc(var(--edge) + var(--safe-r)) calc(var(--edge) + var(--safe-b)) calc(var(--edge) + var(--safe-l)); }
+.flight-text { padding: 16px 20px; background: var(--panel); }
+.flight-text .sub { margin-top: 8px; color: var(--ink); }
+.flight-go { display: flex; gap: 6px; }
+.flight-go .btn { margin: 0; padding: 20px 26px; font-size: 24px; background: var(--panel); }
+.flight-go .btn.primary { background: var(--red); color: #fff; }
+.flight-go .btn:hover { background: #fff; color: #08090a; }
+.building { z-index: 13; display: grid; place-items: center; background: rgba(8, 9, 10, 0.86); }
+.building p { margin: 0; font: 600 34px/1 var(--display); letter-spacing: 0.06em; }
+
 /* Narrow desktop windows: the ride button goes under the bikes */
 @media (max-width: 980px) and (min-height: 481px) {
   .title-mid { flex-direction: column; gap: 12px; }
@@ -261,9 +320,27 @@ body.touch .readout em { display: none; }
   .track-pick { margin-top: 10px; }
   .trk-text { min-width: 210px; }
   .trk-text b { font-size: 31px; }
+  .trk-text b.long { font-size: 23px; line-height: 1.35; }
   .trk-text small { margin-top: 3px; font-size: 12px; }
   .trk-arrow { width: 40px; height: 40px; }
   .diff-row { margin-top: 8px; }
+  .trk-own { margin-top: 8px; }
+  .trk-own button { padding: 9px 12px; font-size: 14px; }
+  .create { grid-template-columns: calc(296px + var(--safe-l)) 1fr; }
+  .mk-panel { padding: 10px 12px calc(10px + var(--safe-b)) calc(14px + var(--safe-l)); }
+  .mk-step { gap: 9px; }
+  .mk-step h2 { font-size: 25px; }
+  .mk-find { grid-template-columns: 1fr auto auto; gap: 4px; }
+  .mk-find #mk-near { grid-column: auto; }
+  .mk-find input { padding: 10px 9px; font-size: 16px; }
+  .mk-find .btn, .mk-row .btn { padding: 11px 9px; font-size: 15px; }
+  .mk-say { min-height: 2.6em; font-size: 13.5px; line-height: 1.3; }
+  .mk-hint { font-size: 12.5px; }
+  .mk-facts dd { font-size: 21px; }
+  .mk-facts dt { font-size: 11.5px; }
+  .mk-looks button { padding: 11px 12px; font-size: 16px; }
+  .flight-text { padding: 10px 14px; }
+  .flight-go .btn { padding: 14px 18px; font-size: 18px; }
   .diff-row small { display: none; }
   .diff button { padding: 10px 15px; font-size: 14px; }
   .bank small { display: none; }

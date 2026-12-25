@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ROAD_HALF_WIDTH, SHOULDER, type Track } from '../sim/track';
 import type { Rng } from '../sim/sim';
 import type { Assets, Impostor } from './assets';
+import { RoadIndex } from '../maps/surroundings';
 import { buildStreet } from './street';
 import { fbm, guardRail, impostor, noise, pbrMaterial, Planting, smoothstep, strip, variant } from './world';
 
@@ -160,10 +161,11 @@ export function buildLand(group: THREE.Group, land: Land, assets: Assets, aniso:
     return tint.copy(snow).multiplyScalar(0.94 + 0.1 * fbm(s / 30, x / 20)).lerp(rock, bare);
   };
   const mat = alpine ? snowMaterial(assets, aniso, true) : pbrMaterial(assets.pbr.grass, 4.5, aniso, { vertexColors: true, envMapIntensity: 0.5 });
+  const clear = land.track.real ? new RoadIndex(land.track) : null;
   for (const side of [-1, 1] as const) {
     const xs = land.columns.map((c) => side * (E + c));
     if (side < 0) xs.reverse();
-    const m = new THREE.Mesh(strip(land.track, xs.map((x) => [x, 0]), { land: (s, x) => land.height(s, x), uv: 'world', step: 4, color: colour }), mat);
+    const m = new THREE.Mesh(strip(land.track, xs.map((x) => [x, 0]), { land: (s, x) => land.height(s, x), uv: 'world', step: 4, color: colour, clear }), mat);
     m.receiveShadow = true;
     group.add(m);
   }
@@ -580,7 +582,7 @@ function buildCity(group: THREE.Group, land: Land, assets: Assets, aniso: number
   for (const side of [-1, 1] as const) {
     const xs = land.columns.map((c) => side * (E + c));
     if (side < 0) xs.reverse();
-    const m = new THREE.Mesh(strip(track, xs.map((x) => [x, 0]), { land: (s, x) => land.height(s, x), uv: 'world', step: 6 }), paving);
+    const m = new THREE.Mesh(strip(track, xs.map((x) => [x, 0]), { land: (s, x) => land.height(s, x), uv: 'world', step: 6, clear: track.real ? new RoadIndex(track) : null }), paving);
     m.receiveShadow = true;
     group.add(m);
   }
