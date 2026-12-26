@@ -10,7 +10,7 @@ page.on('console', (m) => /THREE|shader|ERROR/i.test(m.text()) && console.log('L
 await page.goto('http://localhost:5174/?track=coast');
 await page.waitForFunction(() => window.__racex?.view, null, { timeout: 80000 });
 await page.waitForFunction(() => window.__racex?.mode === 'menu', null, { timeout: 100000 });
-console.log(await page.evaluate(async ([route, look, mobile, nophoto]) => {
+console.log(await page.evaluate(async ([route, look, mobile, nophoto, seed]) => {
   window.requestAnimationFrame = () => 0;
   const { ROUTES } = await import('/tools/routes.ts');
   const { RoutePlanner, finishPlan } = await import('/src/maps/plan.ts');
@@ -40,7 +40,7 @@ console.log(await page.evaluate(async ([route, look, mobile, nophoto]) => {
   const t2 = performance.now();
   if (mobile) view.quality.mobile = true;
   view.graphics = 'high';
-  const sim = new RaceSim(track, 3, 'super', { engine: 0, tyres: 0, armour: 0, nitro: 0 }, 'normal');
+  const sim = new RaceSim(track, seed, 'super', { engine: 0, tyres: 0, armour: 0, nitro: 0 }, 'normal');
   window.S = sim;
   const { RoadIndex } = await import('/src/maps/surroundings.ts');
   const { Frame } = await import('/src/maps/geo.ts');
@@ -51,7 +51,7 @@ console.log(await page.evaluate(async ([route, look, mobile, nophoto]) => {
   let tris = 0, meshes = 0;
   view.world.group.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.count ?? 1); } });
   return JSON.stringify({ photo, name: ROUTES[route].name, km: track.finishLine / 1000, plan: t1 - t0 | 0, around: t2 - t1 | 0, build: t3 - t2 | 0, meshes, tris: tris | 0, buildings: around.buildings.length, roads: around.roads.length, rails: around.rails.length, areas: around.areas.length, shops: around.shops.length, streets: around.streets, sa: around.southAsia });
-}, [Number(route), look, mobile, process.env.NOPHOTO]));
+}, [Number(route), look, mobile, process.env.NOPHOTO, Number(process.env.SEED ?? 3)]));
 let i = 0;
 for (const item of list.split(',')) {
   // lng/lat: seen from where a real photo was taken, to compare the two

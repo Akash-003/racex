@@ -1,4 +1,4 @@
-import { PLANTER, POST, ROAD_HALF_WIDTH, TWO_LANES } from './track';
+import { POST, ROAD_HALF_WIDTH, TWO_LANES } from './track';
 import type { RaceSim } from './sim';
 import type { Controls, Rider } from './types';
 
@@ -32,8 +32,8 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
     return clear;
   };
   // Pillars down the middle divide the road: be on the right side before they start, and stay on one side.
-  const divided = sim.track.posts.some((s) => s > r.s - PLANTER - 1 && s < r.s + 90);
-  const among = divided && sim.track.posts.some((s) => Math.abs(s - r.s) < 24);
+  const divided = sim.track.strips.some(([from, to]) => to > r.s - 1 && from < r.s + 90);
+  const among = divided && sim.track.strips.some(([from, to]) => to > r.s - 1 && from < r.s + 24);
   const keep = among ? Math.sign(r.x || 1) : 1;
   const beside = (x: number) => (divided ? keep * Math.max(POST + 1, x * keep) : x);
   r.targetX = beside(r.targetX);
@@ -84,7 +84,7 @@ export function aiControls(sim: RaceSim, r: Rider): Controls {
   const target = r.bike.top * pace;
   const throttle = r.speed < target ? 1 : 0;
   // Faster bikes need more room to stop, so brake on time-to-impact, not distance.
-  const tight = half < TWO_LANES;
+  const tight = half < TWO_LANES || divided;
   const brake = tight && current < Math.max(25, r.speed * 0.9) && r.speed > 12 ? 1 : current < Math.max(18, r.speed * 0.4) && r.speed > 20 ? 0.6 : r.speed > target + 4 ? 0.3 : 0;
 
   // 5. Attack anyone alongside, the player most of all.

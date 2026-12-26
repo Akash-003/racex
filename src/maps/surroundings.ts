@@ -1,5 +1,5 @@
 import type { Track } from '../sim/track';
-import type { CustomTrack } from '../sim/custom';
+import { type CustomTrack, southAsia } from '../sim/custom';
 import { Frame, gridScale } from './geo';
 import type { PhotoFronts } from './photos';
 import { area, loadTile, type MapTile, type RoadClass, type TileArea, tilesIn } from './tiles';
@@ -107,9 +107,8 @@ export async function surroundingsOf(def: CustomTrack, track: Track): Promise<Su
 }
 
 function collect(tiles: MapTile[], frame: Frame, track: Track, def: CustomTrack): Surroundings {
-  const { lng, lat } = def.origin;
   const near = new RoadIndex(track);
-  const out: Surroundings = { buildings: [], roads: [], rails: [], areas: [], shops: [], streets: def.streets, southAsia: lng > 60 && lng < 97 && lat > 5 && lat < 37 };
+  const out: Surroundings = { buildings: [], roads: [], rails: [], areas: [], shops: [], streets: def.streets, southAsia: southAsia(def.origin) };
   const spot = (p: { x: number; y: number }): Spot => ({ x: frame.x(p.x), z: frame.z(p.y) });
   const close = (line: Spot[], reach = CORRIDOR) =>
     line.some((p, i) => {

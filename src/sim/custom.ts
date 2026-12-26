@@ -1,4 +1,4 @@
-import { Track, type TrackSample, type TrackTheme } from './track';
+import { Track, type TrackSample, type TrackTheme, STRIP_PIECE } from './track';
 
 // Tracks players make from real roads. The road is stored as points in whole centimetres, so
 // every device rebuilds exactly the same track from the same data.
@@ -52,7 +52,7 @@ function through(v: (i: number) => number, i: number, t: number) {
   return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
 }
 
-export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look' | 'widths' | 'posts'>): Track {
+export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look' | 'widths' | 'posts'> & Partial<Pick<CustomTrack, 'origin'>>): Track {
   const n = def.road.length / 2;
   // Past the ends the road runs straight on.
   const reach = (get: (i: number) => number, count: number) => (i: number) =>
@@ -91,9 +91,11 @@ export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look' |
   const track = new Track({ samples });
   track.theme = def.look;
   track.real = true;
+  track.autos = def.look === 'street' && !!def.origin && southAsia(def.origin);
   const { widths } = def;
   if (widths && def.look === 'street') {
     track.posts = def.posts ?? [];
+    track.strips = stripsBetween(track.posts);
     track.widths = Float32Array.from(samples, (_, s) => {
       const i = Math.min(widths.length - 1, Math.floor(s / WIDTH_GAP));
       const a = widths[i]!;
@@ -102,6 +104,25 @@ export function customTrack(def: Pick<CustomTrack, 'road' | 'heights' | 'look' |
   }
   return track;
 }
+
+/** The planted strip follows the pillars, and opens after every sixth so riders can change sides. */
+function stripsBetween(posts: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  let run = 0;
+  posts.forEach((s, i) => {
+    const last = out[out.length - 1];
+    if (last && s - posts[i - 1]! < 40 && run < 6) {
+      last[1] = s + STRIP_PIECE;
+      run++;
+    } else {
+      out.push([s - STRIP_PIECE, s + STRIP_PIECE]);
+      run = 1;
+    }
+  });
+  return out;
+}
+/** India and its neighbours, roughly. */
+export const southAsia = ({ lng, lat }: { lng: number; lat: number }) => lng > 60 && lng < 97 && lat > 5 && lat < 37;
 
 const num = (v: unknown, limit: number) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit;
 /** Checks a track that comes from storage or from someone else. Returns null when it can't be raced. */

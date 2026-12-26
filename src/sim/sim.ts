@@ -1,10 +1,10 @@
-import { PLANTER, POST, ROAD_HALF_WIDTH, Track, TWO_LANES } from './track';
+import { POST, ROAD_HALF_WIDTH, Track, TWO_LANES } from './track';
 import type { BikeKind, BikeSpec, Controls, Difficulty, Rider, SimEvent, TrafficCar, Weapon } from './types';
 import { NO_CONTROLS } from './types';
 import { aiControls } from './ai';
 
 import type { CarKind } from './types';
-export const CAR_KINDS: CarKind[] = ['hatch', 'sedan', 'suv', 'pickup', 'van', 'truck', 'bus'];
+export const CAR_KINDS: CarKind[] = ['hatch', 'sedan', 'suv', 'pickup', 'van', 'truck', 'bus', 'auto'];
 /** length, width, cruise speed range (m/s) */
 export const CAR_DIMS: Record<CarKind, [number, number, number, number]> = {
   hatch: [4.0, 1.75, 22, 30],
@@ -14,8 +14,11 @@ export const CAR_DIMS: Record<CarKind, [number, number, number, number]> = {
   van: [5.2, 2.0, 20, 26],
   truck: [9.0, 2.5, 17, 22],
   bus: [11.0, 2.55, 16, 20],
+  auto: [2.65, 1.35, 15, 20],
 };
 const CAR_MIX: CarKind[] = ['hatch', 'hatch', 'hatch', 'sedan', 'sedan', 'sedan', 'sedan', 'suv', 'suv', 'suv', 'pickup', 'pickup', 'van', 'van', 'truck', 'truck', 'bus'];
+/** Streets in India and nearby. */
+const CAR_MIX_AUTOS: CarKind[] = ['auto', 'auto', 'auto', 'auto', 'auto', 'hatch', 'hatch', 'hatch', 'sedan', 'sedan', 'suv', 'suv', 'van', 'truck', 'bus'];
 const CAR_COLORS = [0xe9e9e6, 0xe9e9e6, 0xb8bcc2, 0xb8bcc2, 0x6c7077, 0x18191c, 0x18191c, 0x1f3352, 0x8e1b1b, 0x5a1420, 0xc8b89a, 0x2f4a3a, 0x3d6ea8];
 
 // Tuning, in metres and seconds.
@@ -307,7 +310,7 @@ export class RaceSim {
   private spawnCar(s: number): TrafficCar {
     const lane = this.rng.pick(this.track.lanes(s));
     const oncoming = lane < 0;
-    const kind = this.rng.pick(CAR_MIX);
+    const kind = this.rng.pick(this.track.autos ? CAR_MIX_AUTOS : CAR_MIX);
     const [length, width, lo, hi] = CAR_DIMS[kind];
     const cruise = this.rng.range(lo, hi);
     return {
@@ -540,11 +543,10 @@ export class RaceSim {
 
     r.s += r.speed * dt;
 
-    for (const post of this.track.posts) {
-      const along = r.s - post;
-      if (Math.abs(along) > PLANTER || Math.abs(r.x) > POST + 0.35) continue;
+    for (const [from, to] of this.track.strips) {
+      if (r.s < from || r.s > to || Math.abs(r.x) > POST + 0.35) continue;
       // Riding into the end of the strip is a crash; brushing its side only scrapes.
-      const headOn = along < -PLANTER + r.speed * dt * 2;
+      const headOn = r.s - from < r.speed * dt * 2;
       r.x = Math.sign(r.x || 1) * (POST + 0.36);
       r.vx = 0;
       if (headOn && r.speed > 12) this.crashRider(r, 'edge', 10);

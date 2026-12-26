@@ -13,8 +13,8 @@ export const TWO_LANES = 5.6;
 
 /** Half the thickness of a pillar, and of the planted strip it stands in. */
 export const POST = 0.75;
-/** Half the length of that strip. */
-export const PLANTER = 5;
+/** The strip is laid in pieces this long. */
+export const STRIP_PIECE = 4;
 
 export interface TrackSection {
   length: number; // metres
@@ -46,6 +46,10 @@ export class Track {
   widths: Float32Array | null = null;
   /** Pillars standing in the middle of the road, such as a metro line's: metres along it. */
   posts: number[] = [];
+  /** The planted strip between the pillars, from and to, with gaps to change sides. */
+  strips: [number, number][] = [];
+  /** Auto-rickshaws share the road. */
+  autos = false;
   readonly length: number;
   /** Where the race ends; the road keeps going past it so riders can slow down. */
   readonly finishLine: number;

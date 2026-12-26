@@ -84,7 +84,7 @@ export interface Rider {
   targetX: number;
 }
 
-export type CarKind = 'hatch' | 'sedan' | 'suv' | 'pickup' | 'van' | 'truck' | 'bus';
+export type CarKind = 'hatch' | 'sedan' | 'suv' | 'pickup' | 'van' | 'truck' | 'bus' | 'auto';
 
 export interface TrafficCar {
   s: number;

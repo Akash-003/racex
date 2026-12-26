@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { PLANTER, POST, ROAD_HALF_WIDTH, SHOULDER, type Track } from '../sim/track';
+import { POST, STRIP_PIECE, ROAD_HALF_WIDTH, SHOULDER, type Track } from '../sim/track';
 import type { Rng } from '../sim/sim';
 import { outward, RoadIndex, type Spot, type Surroundings } from '../maps/surroundings';
 import type { Assets } from './assets';
@@ -118,6 +118,7 @@ export function buildStreet(group: THREE.Group, land: Land, assets: Assets, anis
   layFootpaths(group, track, map, mouths, taken);
   streetLamps(group, track, false);
   plantTrees(group, land, near, map, mouths, taken, assets, opts);
+  if (map.southAsia) parkBikes(group, land, mouths, taken, opts);
   raiseBridges(group, land, near, map, opts);
   nameBoards(group, land, map, mouths);
   return null;
@@ -656,7 +657,7 @@ function layFootpaths(group: THREE.Group, track: Track, map: Surroundings, mouth
     const x = (d: number) => side * (E + d);
     add(parts, [[x(0), -0.06, 0], [x(0.02), H, 0.7], [x(0.28), H, 1]], 2, kerb);
     add(parts, [[x(0.28), H - 0.01, 0], [x(PATH), H - 0.01, 1.7], [x(PATH + 0.05), 0, 1.75]], 1.25, paver);
-    const fenced = parts.filter(([a, b], i) => b - a > 12 && lucky(i * 3.3 + side) < 0.6);
+    const fenced = parts.filter(([a, b], i) => b - a > 12 && lucky(i * 3.3 + side) < (map.southAsia ? 0.3 : 0.6));
     // Where no building stands at the footpath, plots end in a wall with a gate here and there.
     const plots: [number, number][] = [];
     for (const [a, b] of parts)
@@ -701,6 +702,76 @@ function nameBoards(group: THREE.Group, land: Land, map: Surroundings, mouths: M
   });
 }
 
+/** Scooters and commuter bikes standing along the kerb in front of the shops. */
+function parkBikes(group: THREE.Group, land: Land, mouths: Mouths, taken: Taken, opts: Opts) {
+  const { track } = land;
+  const { rng } = opts;
+  const p = { x: 0, y: 0, z: 0 };
+  const spots: { s: number; m: THREE.Matrix4 }[][] = [[], []];
+  for (const side of [-1, 1] as const)
+    for (let s = 20; s < track.length - 10; ) {
+      if (!taken.front(side, s) || lucky(Math.floor(s / 24) * 4.7 + side * 1.3) < 0.45) {
+        s += 8;
+        continue;
+      }
+      // Rows of a few, all leaning the same way
+      const nose = side * (1.1 + rng.next() * 0.3);
+      for (let n = 3 + Math.floor(rng.next() * 7); n > 0; n--, s += rng.range(0.75, 1)) {
+        if (open(mouths, side, s, 2)) break;
+        track.roadside(s, side * (E + 1.25 + rng.next() * 0.2), p);
+        const lean = new THREE.Euler(0, track.headingAt(s) + nose + rng.range(-0.12, 0.12), 0.16, 'YXZ');
+        spots[rng.next() < 0.6 ? 0 : 1]!.push({ s, m: new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + 0.23, p.z), new THREE.Quaternion().setFromEuler(lean), new THREE.Vector3(1, 1, 1)) });
+      }
+      s += rng.range(6, 16) * (opts.mobile ? 2.5 : 1);
+    }
+  const paint = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.25 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.7 });
+  const colors = [0xe6e6e2, 0x9da2a8, 0x24272c, 0x8a1c1c, 0x23406e, 0x2b2d31, 0xc9c4b5, 0x5b2030].map((c) => new THREE.Color(c));
+  [scooter(), commuter()].forEach(([body, rest], k) => {
+    const at = spots[k]!;
+    if (!at.length) return;
+    for (const [geo, mat] of [[body, paint], [rest, dark]] as const) {
+      for (const im of stretches(geo, mat, at)) {
+        if (mat === paint) for (let i = 0; i < im.count; i++) im.setColorAt(i, colors[Math.floor(lucky(i * 1.9 + k) * colors.length)]!);
+        im.castShadow = opts.shadows && mat === paint;
+        group.add(im);
+      }
+    }
+  });
+}
+/** Many copies of one thing along the track, in stretches so that only those in view are drawn. */
+function stretches(geo: THREE.BufferGeometry, mat: THREE.Material, at: { s: number; m: THREE.Matrix4 }[]) {
+  const parts = new Map<number, THREE.Matrix4[]>();
+  for (const { s, m } of at) {
+    const k = Math.floor(s / 160);
+    parts.set(k, [...(parts.get(k) ?? []), m]);
+  }
+  return [...parts.values()].map((list) => {
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((m, i) => im.setMatrixAt(i, m));
+    im.computeBoundingSphere();
+    return im;
+  });
+}
+type Vec = [number, number, number];
+const slab = (size: Vec, at: Vec, tilt = 0) => new THREE.BoxGeometry(...size).rotateX(tilt).translate(...at);
+const tyre = (r: number, z: number) => new THREE.TorusGeometry(r, 0.06, 4, 12).rotateY(Math.PI / 2).translate(0, r + 0.06, z);
+const bar = (r: number, l: number, at: Vec, tilt = 0) => new THREE.CylinderGeometry(r, r, l, 7).rotateX(tilt).translate(...at);
+/** Painted parts, then the dark ones. */
+function scooter(): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const round = (sx: number, sy: number, sz: number, at: Vec) => new THREE.SphereGeometry(1, 8, 5).scale(sx, sy, sz).translate(...at);
+  return [
+    mergeGeometries([round(0.19, 0.24, 0.44, [0, 0.56, -0.42]), slab([0.36, 0.55, 0.07], [0, 0.6, 0.4], -0.25), slab([0.3, 0.07, 0.55], [0, 0.3, 0.08]), round(0.09, 0.12, 0.27, [0, 0.42, 0.66]), round(0.15, 0.13, 0.14, [0, 0.98, 0.4])]),
+    mergeGeometries([tyre(0.2, 0.66), tyre(0.2, -0.6), slab([0.26, 0.1, 0.72], [0, 0.81, -0.38]), slab([0.66, 0.035, 0.035], [0, 1.02, 0.34]), bar(0.03, 0.62, [0, 0.62, 0.5], -0.3), slab([0.2, 0.1, 0.06], [0, 0.66, -0.87]), bar(0.012, 0.2, [0.3, 1.13, 0.34]), bar(0.012, 0.2, [-0.3, 1.13, 0.34])]),
+  ];
+}
+function commuter(): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  return [
+    mergeGeometries([new THREE.SphereGeometry(1, 8, 5).scale(0.15, 0.15, 0.32).translate(0, 0.86, 0.14), slab([0.2, 0.16, 0.34], [0, 0.72, -0.42]), slab([0.12, 0.04, 0.4], [0, 0.68, 0.66]), new THREE.SphereGeometry(0.13, 10, 7).translate(0, 0.94, 0.55)]),
+    mergeGeometries([tyre(0.27, 0.68), tyre(0.27, -0.64), slab([0.24, 0.1, 0.72], [0, 0.86, -0.42]), slab([0.26, 0.34, 0.36], [0, 0.45, 0.04]), slab([0.7, 0.035, 0.035], [0, 1.08, 0.38]), bar(0.035, 0.8, [0, 0.7, 0.55], -0.36), bar(0.045, 0.8, [0.17, 0.34, -0.45], Math.PI / 2), slab([0.05, 0.05, 1], [0, 0.62, -0.1])]),
+  ];
+}
+
 function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surroundings, mouths: Mouths, taken: Taken, assets: Assets, opts: Opts) {
   const { track } = land;
   const { rng } = opts;
@@ -721,8 +792,11 @@ function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surrou
     for (let s = 24; s < track.length - 10; s += rng.range(9, 15)) {
       if (lucky(Math.floor(s / 130) * 1.7 + side) < 0.3 || rng.next() < (taken.front(side, s) ? 0.7 : 0.25) || open(mouths, side, s, 2)) continue;
       track.roadside(s, side * (E + rng.range(1.5, 2.2)), p);
-      color.setRGB(0.8, 1.15, 0.55).multiplyScalar(rng.range(0.85, 1.25));
-      const k = rng.range(1.7, 3);
+      // Rain trees and figs: dark, broad and old. They keep off the shopfronts.
+      const old = map.southAsia && !taken.front(side, s) && rng.next() < 0.6;
+      const [cr, cg, cb] = map.southAsia ? [0.55, 0.98, 0.4] : [0.8, 1.15, 0.55];
+      color.setRGB(cr!, cg!, cb!).multiplyScalar(rng.range(0.85, 1.25));
+      const k = old ? rng.range(3.2, 4.4) : rng.range(1.7, 3);
       plant(trees, p.x, p.y + 0.1 - k * 0.06, p.z, k, rng.range(0.95, 1.2));
     }
   // Parks and woods
@@ -778,15 +852,17 @@ function beside(p: Spot, line: Spot[], reach: number) {
 /** Elevated railways beside and above the road, and roads that cross over it. */
 /** A clipped hedge with a rough surface. */
 function hedge(w: number, h: number, d: number) {
-  const geo = new THREE.BoxGeometry(w, h, d, 4, 3, 34);
+  const geo = new THREE.BoxGeometry(w, h, d, 3, 2, 8);
   const p = geo.attributes.position!;
   const tint: number[] = [];
   const c = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
-    const wave = Math.sin(x * 9.1 + z * 5.3) * Math.sin(y * 7.7 + z * 3.1);
+    // Whole waves along the piece, so the next one joins up
+    const turn = (z / d) * Math.PI * 2;
+    const wave = Math.sin(x * 9.1 + turn * 5) * Math.sin(y * 7.7 + turn * 3);
     p.setXYZ(i, x * (1 + wave * 0.1), y + (y > 0 ? wave * 0.13 : 0), z);
-    c.setHSL(0.27 + wave * 0.02, 0.42, 0.2 + wave * 0.05 + (y / h) * 0.1);
+    c.setHSL(0.28 + wave * 0.02, 0.4, 0.17 + wave * 0.05 + (y / h) * 0.12);
     tint.push(c.r, c.g, c.b);
   }
   // Leaves the same size on every side
@@ -821,7 +897,7 @@ function rails(w: number, d: number) {
   const bars: THREE.BufferGeometry[] = [];
   for (const x of [-w / 2, w / 2]) {
     for (const y of [0.85, 1.2]) bars.push(new THREE.BoxGeometry(0.05, 0.05, d).translate(x, y, 0));
-    for (let z = -d / 2; z <= d / 2 + 0.01; z += d / 5) bars.push(new THREE.BoxGeometry(0.06, 0.85, 0.06).translate(x, 0.8, z));
+    for (let z = -d / 2; z <= d / 2 + 0.01; z += d / 2) bars.push(new THREE.BoxGeometry(0.06, 0.85, 0.06).translate(x, 0.8, z));
   }
   return mergeGeometries(bars);
 }
@@ -927,28 +1003,28 @@ function raiseBridges(group: THREE.Group, land: Land, near: RoadIndex, map: Surr
   }
 
   if (track.posts.length) {
-    // Pillars down the middle, whitewashed at the foot, with a kerb around them and a cap under the deck
-    const parts = [
-      // The strip it stands in: a kerb, a hedge and a rail, as on the real roads
-      [new THREE.BoxGeometry(POST * 2, 0.4, PLANTER * 2).translate(0, 0.2, 0), new THREE.MeshStandardMaterial({ color: 0x9a968c, roughness: 0.95 })],
-      [hedge(POST * 1.6, 0.75, PLANTER * 2 - 0.4).translate(0, 0.7, 0), new THREE.MeshStandardMaterial({ vertexColors: true, map: leaves(), roughness: 1 })],
-      [rails(POST * 2 - 0.08, PLANTER * 2 - 0.1), new THREE.MeshStandardMaterial({ color: 0x74787a, roughness: 0.6, metalness: 0.3 })],
-      [new THREE.CylinderGeometry(POST, POST, 9.4, 12).translate(0, 4.7, 0), concrete],
-      [new THREE.CylinderGeometry(POST + 0.02, POST + 0.02, 2.1, 12).translate(0, 1.05, 0), new THREE.MeshStandardMaterial({ color: 0xf0eee6, roughness: 0.9 })],
-      [new THREE.CylinderGeometry(2.9, POST, 1.5, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 0.5).translate(0, 8.6, 0), concrete],
-    ] as const;
-    const p = { x: 0, y: 0, z: 0 };
-    for (const [geo, mat] of parts) {
-      const im = new THREE.InstancedMesh(geo, mat, track.posts.length);
-      im.name = 'metro pillars';
-      track.posts.forEach((s, i) => {
+    // Pillars down the middle, whitewashed at the foot, with a cap under the deck
+    const lay = (geo: THREE.BufferGeometry, mat: THREE.Material, at: number[]) => {
+      const p = { x: 0, y: 0, z: 0 };
+      const place = (s: number) => {
         track.worldAt(s, 0, p);
-        im.setMatrixAt(i, new THREE.Matrix4().makeRotationY(track.headingAt(s)).setPosition(p.x, p.y, p.z));
-      });
-      im.computeBoundingSphere();
-      im.castShadow = opts.shadows;
-      group.add(im);
-    }
+        return new THREE.Matrix4().makeRotationY(track.headingAt(s)).setPosition(p.x, p.y, p.z);
+      };
+      for (const im of stretches(geo, mat, at.map((s) => ({ s, m: place(s) })))) {
+        im.name = 'metro pillars';
+        im.castShadow = opts.shadows;
+        group.add(im);
+      }
+    };
+    lay(new THREE.CylinderGeometry(POST, POST, 9.4, 12).translate(0, 4.7, 0), concrete, track.posts);
+    lay(new THREE.CylinderGeometry(POST + 0.02, POST + 0.02, 2.1, 12).translate(0, 1.05, 0), new THREE.MeshStandardMaterial({ color: 0xf0eee6, roughness: 0.9 }), track.posts);
+    lay(new THREE.CylinderGeometry(2.9, POST, 1.5, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 0.5).translate(0, 8.6, 0), concrete, track.posts);
+    // The strip between them: a kerb, a hedge and a rail, as on the real roads
+    const pieces = track.strips.flatMap(([from, to]) => Array.from({ length: Math.round((to - from) / STRIP_PIECE) }, (_, i) => from + (i + 0.5) * STRIP_PIECE));
+    const L = STRIP_PIECE + 0.04; // no slits in bends
+    lay(new THREE.BoxGeometry(POST * 2, 0.4, L).translate(0, 0.2, 0), new THREE.MeshStandardMaterial({ color: 0x8f8b82, roughness: 0.95 }), pieces);
+    lay(hedge(POST * 1.5, 0.7, L).translate(0, 0.65, 0), new THREE.MeshStandardMaterial({ vertexColors: true, map: leaves(), roughness: 1 }), pieces);
+    lay(rails(POST * 2 - 0.08, L), new THREE.MeshStandardMaterial({ color: 0x74787a, roughness: 0.6, metalness: 0.3 }), pieces);
   }
   if (pillars.length) {
     const im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.85, 0.85, 1, 14).translate(0, 0.5, 0), concrete, pillars.length);

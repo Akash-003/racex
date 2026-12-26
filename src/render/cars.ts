@@ -387,7 +387,7 @@ function mirrors(g: THREE.Group, halfW: number, y: number, z: number, size = 1) 
   }
 }
 
-const SPECS: Record<CarKind, Shell> = {
+const SPECS: Record<Exclude<CarKind, 'auto'>, Shell> = {
   hatch: {
     front: 2.0, back: -1.98, halfW: 0.88, sill: 0.24, roofW: 0.76,
     belt: [[-1.98, 1.0], [-1.0, 0.98], [0.9, 0.9], [2.0, 0.72]],
@@ -563,6 +563,60 @@ function rearWheels(g: THREE.Group, zs: number[], r: number, track: number) {
   wheelSet(g, { wheelZ: zs, wheelR: r, track } as Shell, 'truck');
 }
 
+const autoGreen = new THREE.MeshStandardMaterial({ color: 0x0f6b38, roughness: 0.4, metalness: 0.15 });
+const autoYellow = new THREE.MeshStandardMaterial({ color: 0xe9b50c, roughness: 0.75 });
+const autoGlass = new THREE.MeshStandardMaterial({ color: 0x9fb4bb, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.3 });
+const khaki = new THREE.MeshStandardMaterial({ color: 0xa08a5a, roughness: 0.95 });
+const skin = new THREE.MeshStandardMaterial({ color: 0x6e4630, roughness: 0.8 });
+
+/** A Bengaluru auto-rickshaw: green tub, yellow canvas, one wheel in front. `m` lends its brake and signal lamps. */
+function autoRickshaw(m: Paint) {
+  const g = new THREE.Group();
+  /** A side view, [z, y] points, as wide as the vehicle and drawn in towards the nose. */
+  const side = (key: string, pts: [number, number][], width: number) =>
+    cached(key, () => {
+      const bevel = 0.04;
+      const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y))), { depth: width - bevel * 2, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2 });
+      geo.translate(0, 0, -(width - bevel * 2) / 2).rotateY(-Math.PI / 2);
+      const p = geo.attributes.position!;
+      for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 - 0.5 * THREE.MathUtils.smoothstep(p.getZ(i), 0.35, 1.3)));
+      geo.computeVertexNormals();
+      return geo;
+    });
+  const put = (geo: THREE.BufferGeometry, mat: THREE.Material, shadow = false) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = shadow;
+    g.add(mesh);
+    return mesh;
+  };
+  put(side('auto-tub', [[-1.22, 0.32], [-1.26, 0.8], [-0.36, 0.8], [-0.3, 0.4], [0.42, 0.4], [0.56, 0.9], [0.86, 0.9], [1.14, 0.68], [1.24, 0.42], [1.1, 0.34]], 1.3), autoGreen, true);
+  put(side('auto-hood', [[-1.24, 0.86], [-1.2, 1.56], [-1.0, 1.72], [0.36, 1.74], [0.62, 1.64], [0.6, 1.58], [0.34, 1.64], [-0.66, 1.62], [-0.76, 0.86]], 1.32), autoYellow, true);
+  put(cached('auto-screen', () => new THREE.PlaneGeometry(1.08, 0.74).rotateX(-0.06).translate(0, 1.26, 0.64)), autoGlass);
+  put(
+    cached('auto-dark', () =>
+      merge([
+        new THREE.BoxGeometry(0.62, 0.24, 0.02).rotateX(-0.06).translate(0, 1.32, -1.265), // rear window
+        new THREE.BoxGeometry(1.24, 0.1, 0.06).translate(0, 0.38, -1.3), // bumper
+        new THREE.BoxGeometry(1.1, 0.12, 0.3).translate(0, 0.86, -0.5), // back seat
+        new THREE.BoxGeometry(0.42, 0.1, 0.3).translate(0, 0.72, 0.02), // driver's seat
+        new THREE.BoxGeometry(0.62, 0.03, 0.03).translate(0, 1.02, 0.46), // handlebar
+        ...[-0.55, 0.55].map((x) => new THREE.BoxGeometry(0.035, 0.8, 0.035).rotateX(-0.06).translate(x, 1.27, 0.62)),
+        ...[-0.62, 0.62].map((x) => new THREE.BoxGeometry(0.03, 1.2, 0.03).translate(x, 1.02, -0.33)),
+        ...[-0.68, 0.68].map((x) => new THREE.BoxGeometry(0.12, 0.13, 0.03).translate(x, 1.22, 0.62)),
+        ...([[-0.52, -0.82], [0.52, -0.82], [0, 0.92]] as const).map(([x, z]) => new THREE.CylinderGeometry(0.22, 0.22, 0.12, 16).rotateZ(Math.PI / 2).translate(x, 0.22, z)),
+      ]),
+    ),
+    trimMat,
+  );
+  put(cached('auto-driver', () => merge([new THREE.CapsuleGeometry(0.19, 0.34, 4, 10).translate(0, 1.05, 0.06), ...[-0.24, 0.24].map((x) => new THREE.CapsuleGeometry(0.055, 0.4, 3, 8).rotateX(1.2).translate(x, 1.1, 0.26))])), khaki);
+  put(cached('auto-head', () => new THREE.SphereGeometry(0.115, 12, 9).translate(0, 1.46, 0.08)), skin);
+  put(cached('auto-lamp', () => new THREE.SphereGeometry(0.1, 12, 8).scale(1, 1, 0.4).translate(0, 0.8, 1.02)), chromeMat);
+  const plate = put(cached('auto-plate', () => new THREE.PlaneGeometry(0.4, 0.1).rotateY(Math.PI)), new THREE.MeshStandardMaterial({ map: plateTex![1], roughness: 0.5 }));
+  plate.position.set(0, 0.55, -1.32);
+  rearLamps(g, m, 0.5, 0.66, -1.28);
+  return g;
+}
+
 export interface CarModel {
   root: THREE.Group;
   variants: Record<CarKind, THREE.Group>;
@@ -576,12 +630,14 @@ export function buildCar(): CarModel {
   const root = new THREE.Group();
   const paints: Paint[] = [];
   const variants = {} as Record<CarKind, THREE.Group>;
-  for (const kind of Object.keys(SPECS) as CarKind[]) {
+  for (const kind of Object.keys(SPECS) as (keyof typeof SPECS)[]) {
     const m = shellMaterial(kind, SPECS[kind]);
     paints.push(m);
     variants[kind] = build(kind, SPECS[kind], m);
     root.add(variants[kind]);
   }
+  variants.auto = autoRickshaw(paints[0]!);
+  root.add(variants.auto);
   return {
     root,
     variants,
