@@ -11,8 +11,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
-    <script type="module" crossorigin src="./assets/index-CtQIUxtp.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D1q16Z8K.css">
+    <script type="module" crossorigin src="./assets/index-xwqjKgFo.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-C6kFnFIq.css">
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -74,9 +74,10 @@
         <div class="logo big">RACE<span>X</span></div>
         <div class="track-pick" role="group" aria-label="Choose a track">
           <button id="trk-prev" class="trk-arrow" aria-label="Previous track">‹</button>
-          <div class="trk-text"><b id="trk-name">COASTAL HIGHWAY</b><small id="trk-info"></small></div>
+          <div class="trk-text"><b id="trk-name">COASTAL HIGHWAY</b><small id="trk-info" role="status"></small></div>
           <button id="trk-next" class="trk-arrow" aria-label="Next track">›</button>
         </div>
+        <div class="trk-own"><button id="create-btn">CREATE A TRACK</button><button id="trk-edit" class="hidden">EDIT</button><button id="trk-delete" class="hidden">DELETE</button></div>
         <div class="diff-row">
           <div id="diff" class="diff" role="radiogroup" aria-label="Difficulty">
             <button role="radio" data-diff="easy">EASY</button><button role="radio" data-diff="normal">NORMAL</button><button role="radio" data-diff="hard">HARD</button>
@@ -109,7 +110,7 @@
           <span>Tilt to steer · throttle is automatic</span>
           <label class="toggle"><input type="checkbox" id="opt-pads" /> On-screen steering instead</label>
         </div>
-        <p class="credits">Bike models: "BMW S1000 RR" by VTX, "2024 Ducati StreetFighter V4 S" by OUTPISTON (CC BY-NC-SA 4.0), "Three Cylinder Naked Street Bike" by Jamie Hamel-Smith (CC BY 4.0). Rider: "Rider" by PropShop (CC BY 4.0). All via Sketchfab. Changed: simplified, debranded, repainted. Free, non-commercial game, not affiliated with any brand.</p>
+        <p class="credits">Bike models: "BMW S1000 RR" by VTX, "2024 Ducati StreetFighter V4 S" by OUTPISTON (CC BY-NC-SA 4.0), "Three Cylinder Naked Street Bike" by Jamie Hamel-Smith (CC BY 4.0). Rider: "Rider" by PropShop (CC BY 4.0). All via Sketchfab. Changed: simplified, debranded, repainted. Real-street tracks: map data © OpenStreetMap contributors, via OpenFreeMap; building fronts from street photos by <a href="https://www.mapillary.com" target="_blank" rel="noopener">Mapillary</a> contributors (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>), changed: straightened, cut and pieced together. Free, non-commercial game, not affiliated with any brand.</p>
       </div>
     </div>
 
@@ -154,6 +155,37 @@
         <button id="room-leave" class="btn">LEAVE ROOM</button>
       </div>
     </div>
+
+    <div id="create" class="screen create hidden">
+      <div class="mk-panel">
+        <div id="mk-draw" class="mk-step">
+          <h2>CREATE A TRACK</h2>
+          <form id="mk-find" class="mk-find" role="search"><input id="mk-search" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Area, street or city" aria-label="Find a place" /><button class="btn">FIND</button><button type="button" id="mk-near" class="btn">NEAR ME</button></form>
+          <div id="mk-found" class="mk-found"></div>
+          <p id="mk-say" class="mk-say" role="status"></p>
+          <div class="mk-length" aria-hidden="true"><i id="mk-bar"></i><b id="mk-min"></b></div>
+          <dl class="mk-facts"><div><dt>km of 8</dt><dd id="mk-km">0.0</dd></div><div><dt>bends</dt><dd id="mk-corners">0</dd></div><div><dt>climb</dt><dd id="mk-climb">-</dd></div><div><dt>level</dt><dd id="mk-hard">-</dd></div></dl>
+          <div class="mk-row"><button id="mk-undo" class="btn">UNDO</button><button id="mk-clear" class="btn">CLEAR</button></div>
+          <div class="mk-row"><button id="mk-close" class="btn">CLOSE</button><button id="mk-next" class="btn primary">CONTINUE</button></div>
+        </div>
+        <div id="mk-dress" class="mk-step hidden">
+          <h2>LOOK AND NAME</h2>
+          <div id="mk-looks" class="mk-looks" role="radiogroup" aria-label="Look of the track"></div>
+          <p id="mk-look-about" class="mk-say"></p>
+          <label class="field"><span>Track name</span><input id="mk-name" type="text" maxlength="28" autocomplete="off" spellcheck="false" /></label>
+          <p class="mk-hint">Planning to share it later? Don't start or end at your home.</p>
+          <div class="mk-row"><button id="mk-back" class="btn">BACK</button><button id="mk-build" class="btn primary">BUILD TRACK</button></div>
+        </div>
+      </div>
+      <div id="mk-map" class="mk-map"></div>
+    </div>
+
+    <div id="flight" class="screen flight hidden">
+      <div class="flight-text"><h2 id="flight-name"></h2><p id="flight-info" class="sub"></p></div>
+      <div class="flight-go"><button id="flight-menu" class="btn">MENU</button><button id="flight-ride" class="btn primary">RIDE NOW</button></div>
+    </div>
+
+    <div id="building" class="screen building hidden" role="status"><p>BUILDING YOUR TRACK</p><small id="building-step"></small></div>
 
     <div id="pause" class="screen side hidden">
       <div class="panel">
