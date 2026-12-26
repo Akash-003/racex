@@ -775,14 +775,20 @@ function commuter(): [THREE.BufferGeometry, THREE.BufferGeometry] {
 function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surroundings, mouths: Mouths, taken: Taken, assets: Assets, opts: Opts) {
   const { track } = land;
   const { rng } = opts;
-  const trees = new Planting(impostor(assets.impostors.island_tree_02_LOD0!, 0.8));
+  // The tree leans, so its foot is off to one side in the pictures: bring that to where it is planted.
+  const parts = impostor(assets.impostors.island_tree_02_LOD0!, 0.8);
+  parts[0]!.geo.translate(0.07, 0, 0);
+  parts[1]!.geo.translate(0, 0, 0.9);
+  const trees = new Planting(parts);
+  /** How far the branches of a tree of size 1 reach. */
+  const REACH = 3.1;
   const grass = new Planting(impostor(assets.impostors.grasspatch!, 1, 1, 0.12));
   const color = new THREE.Color();
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
-  const plant = (set: Planting, x: number, y: number, z: number, k: number, tall: number) => {
-    q.setFromAxisAngle(up, rng.next() * 6.28);
+  const plant = (set: Planting, x: number, y: number, z: number, k: number, tall: number, yaw = rng.next() * 6.28) => {
+    q.setFromAxisAngle(up, yaw);
     set.add(m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(k, k * tall, k)), color);
   };
   const p = { x: 0, y: 0, z: 0 };
@@ -791,13 +797,20 @@ function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surrou
   for (const side of [-1, 1])
     for (let s = 24; s < track.length - 10; s += rng.range(9, 15)) {
       if (lucky(Math.floor(s / 130) * 1.7 + side) < 0.3 || rng.next() < (taken.front(side, s) ? 0.7 : 0.25) || open(mouths, side, s, 2)) continue;
-      track.roadside(s, side * (E + rng.range(1.5, 2.2)), p);
       // Rain trees and figs: dark, broad and old. They keep off the shopfronts.
       const old = map.southAsia && !taken.front(side, s) && rng.next() < 0.6;
       const [cr, cg, cb] = map.southAsia ? [0.55, 0.98, 0.4] : [0.8, 1.15, 0.55];
       color.setRGB(cr!, cg!, cb!).multiplyScalar(rng.range(0.85, 1.25));
-      const k = old ? rng.range(3.2, 4.4) : rng.range(1.7, 3);
-      plant(trees, p.x, p.y + 0.1 - k * 0.06, p.z, k, rng.range(0.95, 1.2));
+      // Tall enough for the branches to clear a rider's head, and the trunk stays behind the kerb.
+      const k = old ? rng.range(3.4, 4.4) : rng.range(2.9, 3.5);
+      track.roadside(s, side * (E + 0.7 + k * 0.36 + rng.range(0, 0.4)), p);
+      // Where the ride comes back past itself, this may be the other stretch of road.
+      const hit = near.find(p.x, p.z, 40);
+      if (hit && hit.d < track.edge(hit.s) + (Math.abs(hit.s - s) > 30 ? k * REACH : 0.6 + k * 0.3)) continue;
+      // It leans along the street, a little away from the traffic.
+      const along = rng.next() < 0.5 ? 1 : -1;
+      const yaw = track.headingAt(s) + (along > 0 ? 0 : Math.PI) - side * along * rng.range(0.1, 0.4);
+      plant(trees, p.x, p.y + 0.1 - k * 0.06, p.z, k, rng.range(1, 1.2), yaw);
     }
   // Parks and woods
   const woods = map.areas.filter((a) => a.kind === 'green' || a.kind === 'wood').map((a) => ({ ...a, box: a.rings.flat().reduce((b, v) => [Math.min(b[0]!, v.x), Math.min(b[1]!, v.z), Math.max(b[2]!, v.x), Math.max(b[3]!, v.z)], [Infinity, Infinity, -Infinity, -Infinity]) }));
@@ -819,8 +832,11 @@ function plantTrees(group: THREE.Group, land: Land, near: RoadIndex, map: Surrou
     color.setRGB(0.8, 1.12, 0.55).multiplyScalar(rng.range(0.8, 1.2));
     const k = rng.range(1.4, 3.2);
     const y = p.y + land.height(s, side * (E + d));
+    // Low branches must not hang over the road.
+    const low = k < 2.6 || y < track.samples[hit.s]!.py - 0.4;
+    if (hit.d < track.edge(hit.s) + 0.6 + k * (low ? REACH : 0.4)) continue;
     plant(trees, p.x, y - k * 0.08, p.z, k, rng.range(0.9, 1.25));
-    if (park && d < 30) plant(grass, p.x + 1, y - 0.05, p.z + 1, rng.range(1.2, 2), 0.6);
+    if (park && d < 30 && hit.d > track.edge(hit.s) + 5.5) plant(grass, p.x + 1, y - 0.05, p.z + 1, rng.range(1.2, 2), 0.6);
   }
   trees.build(group, opts.shadows);
   grass.build(group, false);

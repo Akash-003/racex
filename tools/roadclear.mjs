@@ -42,9 +42,28 @@ for (const route of process.argv.slice(2).map(Number)) {
       const m = new THREE.Matrix4(); const v = new THREE.Vector3();
       const { RoadIndex } = await import('/src/maps/surroundings.ts'); const near = new RoadIndex(track);
       let inRoad = 0;
+      // Trees are pictures on two crossed planes: look at every solid spot of the picture, not just where the tree stands.
+      const trees = new Map();
+      for (const o of props) {
+        const mat = o.material; const img = mat.map?.image;
+        if (!mat.alphaTest || !img || o.geometry.attributes.position.count > 40) continue;
+        const N = 40; const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); g.drawImage(img, 0, 0, N, N);
+        const a = g.getImageData(0, 0, N, N).data;
+        const pos = o.geometry.attributes.position; const last = pos.count - 1; const side = Math.round(Math.sqrt(pos.count));
+        const [p0, px, py] = [0, side - 1, last - side + 1].map((i) => new THREE.Vector3().fromBufferAttribute(pos, i)); px.sub(p0); py.sub(p0);
+        const spots = [];
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (a[(y * N + x) * 4 + 3] > 120) spots.push(p0.clone().addScaledVector(px, (x + 0.5) / N).addScaledVector(py, 1 - (y + 0.5) / N));
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, m); m.premultiply(o.matrixWorld);
+          for (const q of spots) {
+            v.copy(q).applyMatrix4(m); const h = near.find(v.x, v.z, 9.5);
+            if (h && h.d < track.edge(h.s) && v.y < track.samples[h.s].py + 2.6 && v.y > track.samples[h.s].py - 1) { trees.set(`${m.elements[12].toFixed(1)},${m.elements[14].toFixed(1)}`, Math.round(h.s)); break; }
+          }
+        }
+      }
       // Metro pillars belong in the road: riders and traffic know about them.
       for (const o of props.filter((o) => o.name !== 'metro pillars')) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); v.setFromMatrixPosition(m); const h = near.find(v.x, v.z, 8.2); if (h && h.d < track.half(h.s) + 0.5 && v.y < track.samples[h.s].py + 4 && v.y > track.samples[h.s].py - 1.5) inRoad++; }
-      out.push(`  ${look}: ${solid.length + props.length} meshes, built in ${ms | 0} ms, ${bad.length} spots covered ${bad.slice(0, 5).join('; ')}, ${inRoad} props on the road`);
+      out.push(`  ${look}: ${solid.length + props.length} meshes, built in ${ms | 0} ms, ${bad.length} spots covered ${bad.slice(0, 5).join('; ')}, ${inRoad} props on the road, ${trees.size} trees reach into it${trees.size ? " at " + [...trees.values()].slice(0, 6).join(", ") : ""}`);
       world.group.traverse((o) => o.geometry?.dispose());
     }
     return out.join('\n');
